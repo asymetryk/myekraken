@@ -1,0 +1,37 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Xcode generated data
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+
+# Xcode build products and archives
+*.app/
+*.dSYM/
+*.dSYM.zip
+*.ipa
+*.framework/
+*.xcarchive/
+*.build/
+*.o
+*.a
+*.dylib
+*.so
+
+# Swift and package-manager build output
+.build/
+.swiftpm/
+
+# Test and coverage output
+*.xcresult/
+*.gcda
+*.gcno
+
+# Temporary and generated logs
+*.log
+*.tmp

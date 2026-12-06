@@ -1,0 +1,57 @@
+name: MyEkraken
+options:
+  bundleIdPrefix: com.myekraken
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: 6.0
+    SWIFT_STRICT_CONCURRENCY: complete
+    MACOSX_DEPLOYMENT_TARGET: 15.0
+    CODE_SIGN_STYLE: Automatic
+    PRODUCT_BUNDLE_IDENTIFIER: com.myekraken.MyEkraken
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      ENABLE_HARDENED_RUNTIME: YES
+targets:
+  MyEkraken:
+    type: application
+    platform: macOS
+    sources:
+      - path: MyEkraken
+    entitlements:
+      path: Config/MyEkraken.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: MyEkraken
+        INFOPLIST_FILE: Config/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/MyEkraken.entitlements
+    scheme:
+      testTargets:
+        - MyEkrakenTests
+      gatherCoverageData: false
+  MyEkrakenTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: MyEkrakenTests
+    dependencies:
+      - target: MyEkraken
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.myekraken.MyEkrakenTests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MyEkraken:
+    build:
+      targets:
+        MyEkraken: all
+        MyEkrakenTests: [test]
+    test:
+      targets:
+        - MyEkrakenTests
