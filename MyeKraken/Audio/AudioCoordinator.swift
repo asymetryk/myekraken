@@ -136,6 +136,7 @@ public actor AudioCoordinator {
         let old = source
         source = nil
         await old?.stop()
+        guard token == generation else { return }
         (sink as? any AudioDiscontinuitySink)?.reset(reason: .sourceChanged)
         selected = descriptor
         status = .requestingPermission
@@ -173,15 +174,18 @@ public actor AudioCoordinator {
             let old = source
             source = nil
             await old?.stop()
+            guard token == generation else { return }
             status = .failed(message: errorDescription)
         }
     }
 
     public func stop() async {
         generation &+= 1
+        let token = generation
         let old = source
         source = nil
         await old?.stop()
+        guard token == generation else { return }
         status = .idle
     }
 
@@ -293,9 +297,6 @@ private final class BookmarkStore: Sendable {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(snapshot)
-        let tmp = directory.appendingPathComponent("bookmarks.tmp")
-        try data.write(to: tmp, options: .atomic)
-        try? FileManager.default.removeItem(at: url)
-        try FileManager.default.moveItem(at: tmp, to: url)
+        try data.write(to: url, options: .atomic)
     }
 }

@@ -205,8 +205,9 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             buffer: paletteBuffer
         )
 
+        let semaphore = inFlight
         commandBuffer.addCompletedHandler { [weak self] commandBuffer in
-            defer { self?.inFlight.signal() }
+            defer { semaphore.signal() }
             guard commandBuffer.status == .error else { return }
             let failure = commandBuffer.error?.localizedDescription ?? "Metal command buffer failed."
             Task { @MainActor [weak self, failure] in
@@ -243,7 +244,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         presentPipeline = try device.makeComputePipelineState(function: present)
     }
 
-    private static func simulationDimensions(for size: CGSize, retroGrid: Bool) -> (width: Int, height: Int) {
+    nonisolated static func simulationDimensions(for size: CGSize, retroGrid: Bool) -> (width: Int, height: Int) {
         let w = max(1, Int(size.width))
         let h = max(1, Int(size.height))
         guard retroGrid else { return (w, h) }

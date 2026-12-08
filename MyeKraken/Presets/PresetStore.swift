@@ -34,11 +34,8 @@ final class PresetStore {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(users)
-            let tmp = directory.appendingPathComponent("presets.tmp")
             let target = directory.appendingPathComponent("presets.json")
-            try data.write(to: tmp, options: .atomic)
-            try? FileManager.default.removeItem(at: target)
-            try FileManager.default.moveItem(at: tmp, to: target)
+            try data.write(to: target, options: .atomic)
         } catch {
             // Persistence errors should not crash interactive preset editing.
         }

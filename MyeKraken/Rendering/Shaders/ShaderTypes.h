@@ -4,6 +4,12 @@
 #include <simd/simd.h>
 #ifndef __METAL_VERSION__
 #include <stdint.h>
+static inline void myekraken_fence_acquire(void) {
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+}
+static inline void myekraken_fence_release(void) {
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+}
 #endif
 
 #define SHADER_WAVEFORM_SAMPLES 320

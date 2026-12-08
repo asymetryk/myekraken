@@ -1,18 +1,20 @@
 import AVFoundation
 import Foundation
+import Synchronization
 import os
 
 public final class FileAudioSource: AudioSource, @unchecked Sendable {
     private struct LifecycleState: Sendable {
         var started = false
         var accessingSecurityScope = false
-        var sink: (any RealtimeSampleSink)?
         var eventHandler: (@Sendable (AudioSourceEvent) -> Void)?
     }
 
     public let descriptor: AudioSourceDescriptor
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
+    private let loopQueue = DispatchQueue(label: "com.myekraken.file-source.loop")
+    private let isActive = Atomic<Bool>(false)
     private let state = OSAllocatedUnfairLock(initialState: LifecycleState())
     private var file: AVAudioFile?
     private let resolvedURL: URL?
@@ -22,13 +24,26 @@ public final class FileAudioSource: AudioSource, @unchecked Sendable {
         descriptor = .file(bookmarkID: bookmarkID, displayName: displayName)
         if let bookmarkData {
             var stale = false
-            resolvedURL = try? URL(
+            if let scoped = try? URL(
                 resolvingBookmarkData: bookmarkData,
                 options: [.withSecurityScope],
                 relativeTo: nil,
                 bookmarkDataIsStale: &stale
-            )
-            usesSecurityScope = true
+            ) {
+                resolvedURL = scoped
+                usesSecurityScope = true
+            } else if let plain = try? URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [],
+                relativeTo: nil,
+                bookmarkDataIsStale: &stale
+            ) {
+                resolvedURL = plain
+                usesSecurityScope = false
+            } else {
+                resolvedURL = nil
+                usesSecurityScope = false
+            }
         } else {
             resolvedURL = nil
             usesSecurityScope = false
@@ -63,7 +78,6 @@ public final class FileAudioSource: AudioSource, @unchecked Sendable {
         state.withLock {
             $0.accessingSecurityScope = didStartScope
             $0.eventHandler = eventHandler
-            $0.sink = sink
         }
 
         var startedSuccessfully = false
@@ -100,14 +114,14 @@ public final class FileAudioSource: AudioSource, @unchecked Sendable {
 
         engine.mainMixerNode.installTap(onBus: 0, bufferSize: 512, format: outputFormat) { [weak self] buffer, time in
             guard let self,
-                  let currentSink = self.state.withLock({ $0.sink }),
+                  self.isActive.load(ordering: .acquiring),
                   let channels = buffer.floatChannelData else {
                 return
             }
             let count = Int(buffer.frameLength)
             guard count > 0 else { return }
             let right = outputFormat.channelCount > 1 ? channels[1] : nil
-            currentSink.writeStereo(
+            sink.writeStereo(
                 left: channels[0],
                 right: right,
                 frameCount: count,
@@ -118,6 +132,7 @@ public final class FileAudioSource: AudioSource, @unchecked Sendable {
 
         do {
             try engine.start()
+            isActive.store(true, ordering: .releasing)
             state.withLock { $0.started = true }
             scheduleLooping(audioFile)
             player.play()
@@ -128,13 +143,16 @@ public final class FileAudioSource: AudioSource, @unchecked Sendable {
     }
 
     public func stop() async {
+        isActive.store(false, ordering: .releasing)
         let shouldStop = state.withLock { state -> Bool in
             let active = state.started
             state.started = false
-            state.sink = nil
             state.eventHandler = nil
             return active
         }
+
+        // Drain any in-flight end-of-track loop callback before stopping/detaching player.
+        loopQueue.sync {}
 
         if shouldStop || file != nil {
             player.stop()
@@ -150,15 +168,29 @@ public final class FileAudioSource: AudioSource, @unchecked Sendable {
     }
 
     private func scheduleLooping(_ audioFile: AVAudioFile) {
-        player.scheduleFile(audioFile, at: nil) { [weak self] in
-            guard let self else { return }
-            let stillRunning = self.state.withLock { $0.started }
-            guard stillRunning else { return }
-            self.scheduleLooping(audioFile)
+        let totalFrames = audioFile.length
+        guard totalFrames > 0, totalFrames <= Int64(UInt32.max) else { return }
+        player.scheduleSegment(
+            audioFile,
+            startingFrame: 0,
+            frameCount: AVAudioFrameCount(totalFrames),
+            at: nil,
+            completionCallbackType: .dataPlayedBack
+        ) { [weak self] _ in
+            guard let self, self.isActive.load(ordering: .acquiring) else { return }
+            self.loopQueue.async { [weak self] in
+                guard let self,
+                      self.isActive.load(ordering: .acquiring),
+                      self.state.withLock({ $0.started }) else {
+                    return
+                }
+                self.scheduleLooping(audioFile)
+            }
         }
     }
 
     private func cleanupOnFailure(url: URL) {
+        isActive.store(false, ordering: .releasing)
         player.stop()
         engine.stop()
         engine.mainMixerNode.removeTap(onBus: 0)
@@ -168,7 +200,6 @@ public final class FileAudioSource: AudioSource, @unchecked Sendable {
         file = nil
         state.withLock {
             $0.started = false
-            $0.sink = nil
             $0.eventHandler = nil
         }
         stopSecurityScopeIfNeeded(url: url)

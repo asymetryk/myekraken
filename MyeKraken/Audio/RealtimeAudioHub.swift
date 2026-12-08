@@ -63,6 +63,7 @@ public final class StereoWaveformSnapshotStore: @unchecked Sendable {
 
     private let words = UnsafeMutablePointer<Atomic<UInt64>>.allocate(capacity: StereoWaveformSnapshotStore.totalWords)
     private let published = Atomic<Int>(0)
+    private let minValidDiscontinuity = Atomic<UInt64>(0)
 
     public init() {
         for i in 0..<Self.totalWords {
@@ -78,6 +79,20 @@ public final class StereoWaveformSnapshotStore: @unchecked Sendable {
         words.deallocate()
     }
 
+    /// Invalidates previously published waveform snapshots monotonically without writing from a non-producer thread.
+    fileprivate func clear(minDiscontinuity: UInt64) {
+        var current = minValidDiscontinuity.load(ordering: .acquiring)
+        while minDiscontinuity > current {
+            let (exchanged, observed) = minValidDiscontinuity.compareExchange(
+                expected: current,
+                desired: minDiscontinuity,
+                ordering: .acquiringAndReleasing
+            )
+            if exchanged { return }
+            current = observed
+        }
+    }
+
     fileprivate func publish(
         left: UnsafePointer<Float>,
         right: UnsafePointer<Float>,
@@ -88,9 +103,11 @@ public final class StereoWaveformSnapshotStore: @unchecked Sendable {
     ) {
         let slot = published.load(ordering: .acquiring) ^ 1
         let base = slot * Self.slotStride
-        let prior = (words + base).pointee.load(ordering: .acquiring)
+        let prior = (words + base).pointee.load(ordering: .relaxed)
         let nextEven: UInt64 = (prior & ~UInt64(1)) &+ 2
-        (words + base).pointee.store(nextEven &- 1, ordering: .releasing)
+        // Seqlock entry: store odd sequence then issue a release fence so ARM64 cannot reorder payload stores before it.
+        (words + base).pointee.store(nextEven &- 1, ordering: .relaxed)
+        myekraken_fence_release()
 
         for i in 0..<Self.sampleCount {
             (words + base + 1 + i).pointee.store(UInt64(left[i].bitPattern), ordering: .relaxed)
@@ -108,6 +125,7 @@ public final class StereoWaveformSnapshotStore: @unchecked Sendable {
 
     public func copy() -> StereoWaveformFrame {
         var result = StereoWaveformFrame()
+        let requiredDiscontinuity = minValidDiscontinuity.load(ordering: .acquiring)
         while true {
             let slot = published.load(ordering: .acquiring)
             let base = slot * Self.slotStride
@@ -135,8 +153,13 @@ public final class StereoWaveformSnapshotStore: @unchecked Sendable {
             result.sequence = (words + metaBase + 2).pointee.load(ordering: .relaxed)
             result.discontinuitySequence = (words + metaBase + 3).pointee.load(ordering: .relaxed)
 
-            let after = (words + base).pointee.load(ordering: .acquiring)
+            // Seqlock exit: acquire fence prevents ARM64 from reordering payload loads after the closing sequence check.
+            myekraken_fence_acquire()
+            let after = (words + base).pointee.load(ordering: .relaxed)
             if before == after && slot == published.load(ordering: .acquiring) {
+                if result.discontinuitySequence < requiredDiscontinuity {
+                    return StereoWaveformFrame()
+                }
                 return result
             }
         }
@@ -185,7 +208,8 @@ public final class RealtimeAudioHub: RealtimeSampleSink, AudioDiscontinuitySink,
     public func reset() {
         analysisRing.reset()
         resetGeneration.wrappingAdd(1, ordering: .releasing)
-        discontinuitySequence.wrappingAdd(1, ordering: .releasing)
+        let nextDiscontinuity = discontinuitySequence.wrappingAdd(1, ordering: .acquiringAndReleasing).newValue
+        waveforms.clear(minDiscontinuity: nextDiscontinuity)
     }
 
     public func writeStereo(

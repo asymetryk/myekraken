@@ -270,7 +270,7 @@ final class MetalAcceptanceTests: XCTestCase {
         return sum / Float(a.count)
     }
 
-    func testAll7FeedbackEffectsAreFiniteAndPairwiseDistinct() throws {
+    func testAll10FeedbackEffectsAreFiniteAndPairwiseDistinct() throws {
         let harness = try MetalHarness(width: 64, height: 64)
         let seedPattern = harness.makeAsymmetricPattern()
         var outputs: [FeedbackEffect: [Float]] = [:]
@@ -304,7 +304,7 @@ final class MetalAcceptanceTests: XCTestCase {
         }
     }
 
-    func testAll11WaveEffectsAreFiniteNonEmptyAndPairwiseDistinct() throws {
+    func testAll12WaveEffectsAreFiniteNonEmptyAndPairwiseDistinct() throws {
         let harness = try MetalHarness(width: 64, height: 64)
         let (waveformFrame, waveformBuffer) = harness.makeWaveformBuffer()
         let tableBuffer = harness.makeTableBuffer(.identity)
@@ -386,7 +386,7 @@ final class MetalAcceptanceTests: XCTestCase {
         }
     }
 
-    func testAll8DisplayTransformsArePairwiseDistinctAndCenteredSymmetric() throws {
+    func testAll9DisplayTransformsArePairwiseDistinctAndCenteredSymmetric() throws {
         let harness = try MetalHarness(width: 64, height: 64)
         let pattern = harness.makeAsymmetricPattern()
         let source = harness.makeScalarTexture(fill: pattern)
@@ -492,7 +492,7 @@ final class MetalAcceptanceTests: XCTestCase {
         }
     }
 
-    func testAll8PalettesHaveBlackZeroSmoothRampsPairwiseDistinctAndModulationPreservesBlack() throws {
+    func testAll12PalettesHaveBlackZeroSmoothRampsPairwiseDistinctAndModulationPreservesBlack() throws {
         // 1. Validate index 0 is pure black; smooth palettes have smooth transitions while multi-band palettes stay finite.
         let bandedPalettes: Set<Palette> = [.metallic, .oilSlick]
         for palette in Palette.allCases {
@@ -621,7 +621,7 @@ final class MetalAcceptanceTests: XCTestCase {
         XCTAssertGreaterThan(meanAbsDiff(slowPixels, fastPixels), 0.005)
     }
 
-    func testClassicOverwriteCarvesIntoBrightRetainedFieldAndRetroFlagRunsCleanly() throws {
+    func testClassicOverwriteCarvingAndRetroGridAdvectionAndSampling() throws {
         let harness = try MetalHarness(width: 64, height: 64)
         let (_, waveformBuffer) = harness.makeWaveformBuffer()
         let inverseTable = harness.makeTableBuffer(.inverse)
@@ -630,9 +630,9 @@ final class MetalAcceptanceTests: XCTestCase {
         let additiveOut = harness.makeScalarTexture()
         let overwriteOut = harness.makeScalarTexture()
 
+        // 1. Classic Overwrite carves darker spikes into a bright retained field.
         var addUniforms = harness.defaultUniforms(wave: .spikes, table: .inverse, overwriteSeeding: false)
-        var overUniforms = harness.defaultUniforms(wave: .spikes, table: .inverse, overwriteSeeding: true, retroGrid: true)
-
+        var overUniforms = harness.defaultUniforms(wave: .spikes, table: .inverse, overwriteSeeding: true)
         harness.dispatch(
             harness.wavePipeline,
             input: brightInput,
@@ -651,12 +651,80 @@ final class MetalAcceptanceTests: XCTestCase {
             buffer2: inverseTable,
             buffer3: stateBuffer
         )
+        XCTAssertGreaterThanOrEqual(harness.readScalar(additiveOut).min() ?? 1.0, 0.94)
+        XCTAssertLessThan(harness.readScalar(overwriteOut).min() ?? 1.0, 0.70)
 
-        let additivePixels = harness.readScalar(additiveOut)
-        let overwritePixels = harness.readScalar(overwriteOut)
-        let minAdditive = additivePixels.min() ?? 1.0
-        let minOverwrite = overwritePixels.min() ?? 1.0
-        XCTAssertGreaterThanOrEqual(minAdditive, 0.94, "Additive mode should never darken a bright retained field")
-        XCTAssertLessThan(minOverwrite, 0.70, "Classic overwrite mode with inverse table should carve darker spikes into bright retained embers")
+        // 2. Retro grid nearest-neighbor upscaling visibly differs from bilinear upscaling in presentKernel.
+        let lowDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .r16Float,
+            width: 16,
+            height: 16,
+            mipmapped: false
+        )
+        lowDesc.usage = [.shaderRead, .shaderWrite]
+        lowDesc.storageMode = .shared
+        let lowRes = harness.device.makeTexture(descriptor: lowDesc)!
+        var lowPixels = [UInt16](repeating: 0, count: 16 * 16)
+        for y in 0..<16 {
+            for x in 0..<16 {
+                let v: Float = ((x + y) % 2 == 0) ? 0.95 : 0.10
+                lowPixels[y * 16 + x] = Float16(v).bitPattern
+            }
+        }
+        lowRes.replace(
+            region: MTLRegionMake2D(0, 0, 16, 16),
+            mipmapLevel: 0,
+            withBytes: lowPixels,
+            bytesPerRow: 16 * MemoryLayout<UInt16>.stride
+        )
+        let smoothRGBA = harness.makeRGBATexture()
+        let retroRGBA = harness.makeRGBATexture()
+        let metallicPalette = harness.makePaletteBuffer(.metallic)
+        var smoothPresent = harness.defaultUniforms(display: .upwards, palette: .metallic, retroGrid: false)
+        var retroPresent = harness.defaultUniforms(display: .upwards, palette: .metallic, retroGrid: true)
+        harness.dispatch(harness.presentPipeline, input: lowRes, output: smoothRGBA, uniforms: &smoothPresent, buffer1: metallicPalette)
+        harness.dispatch(harness.presentPipeline, input: lowRes, output: retroRGBA, uniforms: &retroPresent, buffer1: metallicPalette)
+        XCTAssertGreaterThan(
+            meanAbsDiffRGBA(harness.readRGBA(smoothRGBA), harness.readRGBA(retroRGBA)),
+            0.01,
+            "Retro grid nearest upscaling should preserve crisp pixel blocks rather than bilinearly blending"
+        )
+
+        // 3. Sub-texel retro-grid advection (quiet Oil Shimmer at slow speed) must not stall at zero motion.
+        var bandSeed = [Float](repeating: 0, count: 64 * 64)
+        for y in 52..<60 {
+            for x in 0..<64 {
+                bandSeed[y * 64 + x] = 0.9
+            }
+        }
+        let ping = harness.makeScalarTexture(fill: bandSeed)
+        let pong = harness.makeScalarTexture(fill: [Float](repeating: 0, count: 64 * 64))
+        let pair = [ping, pong]
+        for frame in 0..<16 {
+            var quietSlow = harness.defaultUniforms(
+                frame: UInt64(frame + 1),
+                feedback: .oilShimmer,
+                retroGrid: true,
+                audioInfluence: 0.0,
+                speed: 0.42
+            )
+            harness.dispatch(harness.feedbackPipeline, input: pair[frame & 1], output: pair[(frame & 1) ^ 1], uniforms: &quietSlow)
+        }
+        let risen = harness.readScalar(pair[0])
+        var upperEnergy: Float = 0
+        for y in 40..<52 {
+            for x in 0..<64 {
+                upperEnergy += risen[y * 64 + x]
+            }
+        }
+        XCTAssertGreaterThan(upperEnergy, 1.0, "Temporal dithering must allow retro-grid sub-texel flames to rise instead of stalling")
+
+        // 4. MetalRenderer simulationDimensions maps 16:10 displays to 400x250 in retro mode.
+        let retroDims = MetalRenderer.simulationDimensions(for: CGSize(width: 2560, height: 1600), retroGrid: true)
+        XCTAssertEqual(retroDims.width, 400)
+        XCTAssertEqual(retroDims.height, 250)
+        let nativeDims = MetalRenderer.simulationDimensions(for: CGSize(width: 2560, height: 1600), retroGrid: false)
+        XCTAssertEqual(nativeDims.width, 2560)
+        XCTAssertEqual(nativeDims.height, 1600)
     }
 }

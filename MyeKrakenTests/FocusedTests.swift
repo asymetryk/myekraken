@@ -239,6 +239,15 @@ final class AnalyzerSourceDiscontinuityTests: XCTestCase {
         let resetDeadline = Date().addingTimeInterval(0.5)
         while analyzer.snapshots.copy() != .zero && Date() < resetDeadline { usleep(1_000) }
         XCTAssertEqual(analyzer.snapshots.copy(), .zero)
+
+        // Rapid stop + start must not be killed by a stale delayed pollStep from the previous generation.
+        analyzer.start()
+        usleep(5_000)
+        analyzer.stop()
+        analyzer.start()
+        usleep(20_000)
+        XCTAssertTrue(analyzer.isRunning, "Restarted analyzer must remain running after stale pollStep fires")
+        analyzer.stop()
     }
 }
 
@@ -276,10 +285,11 @@ final class FileAudioSourceTests: XCTestCase {
         let elapsed = Date().timeIntervalSince(startBegin)
         XCTAssertLessThan(elapsed, 1.5, "FileAudioSource.start() must not hang waiting for file completion")
 
-        let deadline = Date().addingTimeInterval(0.5)
+        let deadline = Date().addingTimeInterval(1.0)
         while hub.analysisRing.availableCount == 0 && Date() < deadline {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
+        XCTAssertGreaterThan(hub.analysisRing.availableCount, 0, "FileAudioSource must deliver PCM samples to the hub")
         await source.stop()
     }
 }
@@ -351,17 +361,27 @@ final class RealtimeAudioHubTests: XCTestCase {
 
     func testResetDiscardsPartialWaveformBlockViaAtomicHandshake() {
         let hub = RealtimeAudioHub(capacity: 1024)
+        let initialBlock = Array(repeating: Float(0.6), count: 320)
+        initialBlock.withUnsafeBufferPointer {
+            hub.writeStereo(left: $0.baseAddress!, right: nil, frameCount: 320, sampleRate: 48_000, hostTime: 1)
+        }
+        XCTAssertEqual(hub.waveforms.copy().leftSample(at: 0), 0.6)
+
         let partial = Array(repeating: Float(0.25), count: 200)
         partial.withUnsafeBufferPointer {
             hub.writeStereo(left: $0.baseAddress!, right: nil, frameCount: 200, sampleRate: 48_000, hostTime: 1)
         }
         hub.reset()
+        let cleared = hub.waveforms.copy()
+        XCTAssertEqual(cleared.sequence, 0, "reset() must invalidate previously published loud waveforms")
+        XCTAssertEqual(cleared.leftSample(at: 0), 0)
+
         let fresh = Array(repeating: Float(0.8), count: 320)
         fresh.withUnsafeBufferPointer {
             hub.writeStereo(left: $0.baseAddress!, right: nil, frameCount: 320, sampleRate: 48_000, hostTime: 2)
         }
         let frame = hub.waveforms.copy()
-        XCTAssertEqual(frame.sequence, 1)
+        XCTAssertEqual(frame.sequence, 2)
         XCTAssertEqual(frame.leftSample(at: 0), 0.8)
         XCTAssertEqual(frame.leftSample(at: 319), 0.8)
     }
@@ -508,7 +528,7 @@ final class PresetTests: XCTestCase {
             LegacyCase(version: 1, wave: "line", feedback: "flame", display: "normal", table: "linear", expectedWave: .waveform, expectedFeedback: .flameUp, expectedDisplay: .upwards, expectedTable: .identity),
             LegacyCase(version: 1, wave: "radial", feedback: "smear", display: "mirrorHorizontal", table: "bands", expectedWave: .lissajous, expectedFeedback: .flameSide, expectedDisplay: .horizontalSplitOut, expectedTable: .threshold),
             LegacyCase(version: 1, wave: "spark", feedback: "vortex", display: "mirrorQuad", table: "solarize", expectedWave: .lightning, expectedFeedback: .water, expectedDisplay: .kaleidoscope, expectedTable: .centerPeak),
-            LegacyCase(version: 1, wave: "plasma", feedback: "diffuse", display: "kaleidoscope", table: "pulse", expectedWave: .waveform, expectedFeedback: .fade, expectedDisplay: .kaleidoscope, expectedTable: .harmonicPulse),
+            LegacyCase(version: 1, wave: "plasma", feedback: "diffuse", display: "kaleidoscope", table: "pulse", expectedWave: .waveform, expectedFeedback: .fade, expectedDisplay: .kaleidoscope90, expectedTable: .harmonicPulse),
             LegacyCase(version: 2, wave: "dotHS", feedback: "upSlow", display: "upwards", table: "absolute", expectedWave: .dots, expectedFeedback: .flameUp, expectedDisplay: .upwards, expectedTable: .centerValley),
             LegacyCase(version: 2, wave: "lineVW", feedback: "rightFast", display: "downwards", table: "absoluteInverse", expectedWave: .waveform, expectedFeedback: .flameSide, expectedDisplay: .downwards, expectedTable: .centerPeak),
             LegacyCase(version: 2, wave: "zaphTest", feedback: "zzz", display: "kaleidoscope90", table: "pulseAbsolute", expectedWave: .waveform, expectedFeedback: .rippleShear, expectedDisplay: .kaleidoscope90, expectedTable: .harmonicPulse),

@@ -70,6 +70,7 @@ final class AppModel {
     private var autoController = AutomaticSelectionController()
     private var randomSeed: UInt64 = 0xC740_6A53_BEEF_1234
     private var diagnosticsTask: Task<Void, Never>?
+    private var lifecycleGeneration: UInt64 = 0
 
     var discoveredSources: [DiscoveredAudioSource] {
         inputSources + systemSources + applicationSources + fileSources
@@ -131,10 +132,14 @@ final class AppModel {
 
     func resume() {
         guard let source else { return }
+        lifecycleGeneration &+= 1
+        let token = lifecycleGeneration
         diagnosticsTask?.cancel()
         Task { @MainActor in
             await coordinator.select(source, sink: audioHub)
+            guard token == lifecycleGeneration else { return }
             let nextStatus = await coordinator.status
+            guard token == lifecycleGeneration else { return }
             status = nextStatus
             if nextStatus == .running {
                 analyzer.start()
@@ -148,12 +153,19 @@ final class AppModel {
     }
 
     func stop() {
+        lifecycleGeneration &+= 1
+        let token = lifecycleGeneration
         diagnosticsTask?.cancel()
         diagnosticsTask = nil
         analyzer.stop()
         Task { @MainActor in
             await coordinator.stop()
-            status = await coordinator.status
+            guard token == lifecycleGeneration else { return }
+            let nextStatus = await coordinator.status
+            guard token == lifecycleGeneration, nextStatus == .idle else { return }
+            audioHub.reset()
+            analyzer.reset(discontinuitySequence: audioHub.currentDiscontinuitySequence)
+            status = nextStatus
             latestFeatures = .zero
             analyzerMetrics = analyzer.latestMetrics()
         }

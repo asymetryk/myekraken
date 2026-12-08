@@ -77,6 +77,9 @@ struct ContentView: View {
                     .padding()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshSources()
+        }
     }
 }
 
@@ -107,9 +110,6 @@ struct InspectorView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshSources()
-        }
         .fileImporter(
             isPresented: $showingFileImporter,
             allowedContentTypes: [.audio],
@@ -363,18 +363,14 @@ struct InspectorView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
             }
-            lockableRow(field: .overwriteSeeding) {
-                Toggle("Classic Overwrite", isOn: $model.selectedPreset.overwriteSeeding)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .help("Overwrite retained pixels with table-mapped wave values so waves can carve dark spikes into bright flames.")
-            }
-            lockableRow(field: .retroGrid) {
-                Toggle("Classic 320×200 Grid", isOn: $model.selectedPreset.retroGrid)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .help("Run the feedback buffer on a crisp retro pixel grid with nearest-neighbor sampling.")
-            }
+            Toggle("Classic Overwrite", isOn: $model.selectedPreset.overwriteSeeding)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .help("Overwrite retained pixels with table-mapped wave values so waves can carve dark spikes into bright flames.")
+            Toggle("Classic 320×200 Grid", isOn: $model.selectedPreset.retroGrid)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .help("Run the feedback buffer on a crisp retro pixel grid with nearest-neighbor sampling.")
         }
     }
 
@@ -386,13 +382,11 @@ struct InspectorView: View {
             parameterSlider(
                 "Animation Speed",
                 value: $model.selectedPreset.parameters.speed,
-                field: .speed,
                 format: { String(format: "%.2f×", VisualParameters.speedMultiplier(for: $0)) }
             )
             parameterSlider(
                 "Audio Influence",
                 value: $model.selectedPreset.parameters.audioInfluence,
-                field: .audioInfluence,
                 format: { String(format: "%.0f%%", $0 * 100) }
             )
             parameterSlider("Intensity", value: $model.selectedPreset.parameters.intensity, field: .intensity)
@@ -423,13 +417,11 @@ struct InspectorView: View {
             parameterSlider(
                 "Center X",
                 value: $model.selectedPreset.parameters.centerX,
-                field: .centerX,
                 format: { String(format: "%+.2f", $0 - 0.5) }
             )
             parameterSlider(
                 "Center Y",
                 value: $model.selectedPreset.parameters.centerY,
-                field: .centerY,
                 format: { String(format: "%+.2f", $0 - 0.5) }
             )
         }
@@ -537,7 +529,7 @@ struct InspectorView: View {
     private func parameterSlider(
         _ title: String,
         value: Binding<Float>,
-        field: PresetField,
+        field: PresetField? = nil,
         format: (Float) -> String = { String(format: "%.2f", $0) }
     ) -> some View {
         VStack(spacing: 2) {
@@ -548,7 +540,9 @@ struct InspectorView: View {
                 Text(format(value.wrappedValue))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                fieldLockButton(field)
+                if let field {
+                    fieldLockButton(field)
+                }
             }
             Slider(
                 value: Binding(

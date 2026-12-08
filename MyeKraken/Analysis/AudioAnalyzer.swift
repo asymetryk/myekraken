@@ -1,6 +1,6 @@
 import Accelerate
 import Foundation
-import os.lock
+import os
 import simd
 import Synchronization
 
@@ -75,32 +75,38 @@ public protocol AudioAnalyzerSampleSource: AnyObject {
 }
 
 /// Lock is held only while publishing/copying one value; capture code never touches this store.
-public final class AudioFeatureSnapshotStore: @unchecked Sendable {
-    private var slots = [AudioFeatureFrame.zero, AudioFeatureFrame.zero]
-    private var published = 0
-    private var lock = os_unfair_lock_s()
+public final class AudioFeatureSnapshotStore: Sendable {
+    private struct Slots: Sendable {
+        var first = AudioFeatureFrame.zero
+        var second = AudioFeatureFrame.zero
+        var published = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: Slots())
 
     public init() {}
 
     public func publish(_ frame: AudioFeatureFrame) {
-        os_unfair_lock_lock(&lock)
-        let target = published ^ 1
-        slots[target] = frame
-        published = target
-        os_unfair_lock_unlock(&lock)
+        state.withLock { slots in
+            let target = slots.published ^ 1
+            if target == 0 {
+                slots.first = frame
+            } else {
+                slots.second = frame
+            }
+            slots.published = target
+        }
     }
 
     public func copy() -> AudioFeatureFrame {
-        os_unfair_lock_lock(&lock)
-        let value = slots[published]
-        os_unfair_lock_unlock(&lock)
-        return value
+        state.withLock { slots in
+            slots.published == 0 ? slots.first : slots.second
+        }
     }
 }
 
 public struct AudioAnalyzerMetrics: Sendable, Equatable {
     public var latencySeconds: Double = 0
-    public var overruns: UInt64 = 0
     public var droppedSamples: UInt64 = 0
     public var currentLevel: Float = 0
     public var discontinuitySequence: UInt64 = 0
@@ -147,12 +153,10 @@ public final class AudioAnalyzer: @unchecked Sendable {
     private var sampleRate = 48_000.0
     private var sequence: UInt64 = 0
     private var sampleCursor = 0
-    private var envelope: Float = 0
     private var agcEnvelope: Float = 0.08
     private var lastDiscontinuitySequence: UInt64 = 0
     private var smoothed = [Float](repeating: 0, count: 7)
-    private var metrics = AudioAnalyzerMetrics()
-    private var metricsLock = os_unfair_lock_s()
+    private let metricsState = OSAllocatedUnfairLock(initialState: AudioAnalyzerMetrics())
     private var lastHostTime: UInt64 = 0
 
     public var isRunning: Bool {
@@ -209,10 +213,7 @@ public final class AudioAnalyzer: @unchecked Sendable {
     }
 
     public func latestMetrics() -> AudioAnalyzerMetrics {
-        os_unfair_lock_lock(&metricsLock)
-        let value = metrics
-        os_unfair_lock_unlock(&metricsLock)
-        return value
+        metricsState.withLock { $0 }
     }
 
     private func applyPendingResetIfNeeded() {
@@ -227,7 +228,6 @@ public final class AudioAnalyzer: @unchecked Sendable {
         guard isRunningFlag.load(ordering: .acquiring),
               loopGeneration.load(ordering: .acquiring) == generation,
               let source else {
-            isRunningFlag.store(false, ordering: .releasing)
             return
         }
 
@@ -243,14 +243,14 @@ public final class AudioAnalyzer: @unchecked Sendable {
         let backlog = source.analyzerBacklog
         let dropped = source.analyzerDroppedSamples
 
-        os_unfair_lock_lock(&metricsLock)
-        metrics.droppedSamples = dropped
-        metrics.backlogSamples = backlog
-        metrics.discontinuitySequence = discontinuity
-        metrics.sampleRate = rate
-        metrics.hostTime = hostTime
-        metrics.latencySeconds = Double(Self.fftSize + backlog) / max(1, rate)
-        os_unfair_lock_unlock(&metricsLock)
+        metricsState.withLock { metrics in
+            metrics.droppedSamples = dropped
+            metrics.backlogSamples = backlog
+            metrics.discontinuitySequence = discontinuity
+            metrics.sampleRate = rate
+            metrics.hostTime = hostTime
+            metrics.latencySeconds = Double(Self.fftSize + backlog) / max(1, rate)
+        }
 
         var processedChunks = 0
         var drained = false
@@ -273,14 +273,14 @@ public final class AudioAnalyzer: @unchecked Sendable {
                 let currentHostTime = source.analyzerHostTime
                 let currentBacklog = source.analyzerBacklog
                 let currentDropped = source.analyzerDroppedSamples
-                os_unfair_lock_lock(&metricsLock)
-                metrics.droppedSamples = currentDropped
-                metrics.backlogSamples = currentBacklog
-                metrics.discontinuitySequence = lastDiscontinuitySequence
-                metrics.sampleRate = currentRate
-                metrics.hostTime = currentHostTime
-                metrics.latencySeconds = Double(Self.fftSize + currentBacklog) / max(1, currentRate)
-                os_unfair_lock_unlock(&metricsLock)
+                metricsState.withLock { metrics in
+                    metrics.droppedSamples = currentDropped
+                    metrics.backlogSamples = currentBacklog
+                    metrics.discontinuitySequence = lastDiscontinuitySequence
+                    metrics.sampleRate = currentRate
+                    metrics.hostTime = currentHostTime
+                    metrics.latencySeconds = Double(Self.fftSize + currentBacklog) / max(1, currentRate)
+                }
 
                 readBuffer.withUnsafeBufferPointer { buffer in
                     ingest(
@@ -325,7 +325,6 @@ public final class AudioAnalyzer: @unchecked Sendable {
         for i in fluxHistory.indices { fluxHistory[i] = 0 }
         fluxHistoryIndex = 0
         fluxHistoryCount = 0
-        envelope = 0
         agcEnvelope = 0.08
         lastHostTime = 0
         snapshots.publish(.zero)
@@ -526,10 +525,6 @@ public final class AudioAnalyzer: @unchecked Sendable {
         smooth(rawValues.5, index: 5, attack: attackAlpha, release: releaseAlpha)
         smooth(rawValues.6, index: 6, attack: transientAttack, release: transientRelease)
 
-        let envelopeRelease = Float(exp(-hopDuration / 1.5))
-        let peakLevel = smoothed.max() ?? 0
-        envelope = max(peakLevel, envelope * envelopeRelease)
-
         for i in 0..<32 {
             let target = bands[i]
             let alpha = target > smoothedBands[i] ? attackAlpha : releaseAlpha
@@ -560,13 +555,13 @@ public final class AudioAnalyzer: @unchecked Sendable {
             )
         )
 
-        os_unfair_lock_lock(&metricsLock)
-        metrics.currentLevel = smoothed[0]
-        metrics.sampleRate = sampleRate
-        metrics.hostTime = hostTime
-        metrics.latencySeconds = Double(Self.fftSize + metrics.backlogSamples) / max(1, sampleRate)
         lastHostTime = hostTime
-        os_unfair_lock_unlock(&metricsLock)
+        metricsState.withLock { metrics in
+            metrics.currentLevel = smoothed[0]
+            metrics.sampleRate = sampleRate
+            metrics.hostTime = hostTime
+            metrics.latencySeconds = Double(Self.fftSize + metrics.backlogSamples) / max(1, sampleRate)
+        }
     }
 
     private func bandEnergy(_ values: [Float], low: Double, high: Double) -> Float {

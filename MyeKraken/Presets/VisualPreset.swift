@@ -573,7 +573,7 @@ public struct VisualPreset: Codable, Equatable, Identifiable, Sendable {
         waveEffect = Self.migrateWave(waveRaw)
         feedbackEffect = Self.migrateFeedback(feedbackRaw)
         translationMap = translationRaw.flatMap(TranslationMap.init(rawValue:)) ?? .none
-        displayTransform = Self.migrateDisplay(displayRaw)
+        displayTransform = Self.migrateDisplay(displayRaw, schemaVersion: version)
         colorTable = Self.migrateColorTable(tableRaw)
         palette = try container.decode(Palette.self, forKey: .palette)
         paletteModulation = try container.decodeIfPresent(Bool.self, forKey: .paletteModulation) ?? false
@@ -654,15 +654,17 @@ public struct VisualPreset: Codable, Equatable, Identifiable, Sendable {
         return legacyMap[raw] ?? .flameUp
     }
 
-    private static func migrateDisplay(_ raw: String) -> DisplayTransform {
+    private static func migrateDisplay(_ raw: String, schemaVersion: Int) -> DisplayTransform {
+        if schemaVersion == 1 && raw == "kaleidoscope" {
+            return .kaleidoscope90
+        }
         if let direct = DisplayTransform(rawValue: raw) {
             return direct
         }
         let legacyMap: [String: DisplayTransform] = [
             "normal": .upwards,
             "mirrorHorizontal": .horizontalSplitOut,
-            "mirrorQuad": .kaleidoscope,
-            "kaleidoscope": .kaleidoscope90
+            "mirrorQuad": .kaleidoscope
         ]
         return legacyMap[raw] ?? .upwards
     }

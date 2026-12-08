@@ -11,6 +11,24 @@ static inline float sampleField(texture2d<float, access::sample> tex, float2 uv,
     return retro ? tex.sample(nearestSampler, uv).r : tex.sample(linearSampler, uv).r;
 }
 
+static inline float2 resolveAdvectedUV(
+    float2 baseUV,
+    float2 srcUV,
+    float2 texSize,
+    uint64_t frame,
+    bool retro
+) {
+    if (!retro) {
+        return srcUV;
+    }
+    float2 deltaPx = (srcUV - baseUV) * texSize;
+    float phaseX = fract(float(frame & 1023u) * 0.61803399f + fract(baseUV.y * 17.0f) * 0.25f);
+    float phaseY = fract(float(frame & 1023u) * 0.75487767f + fract(baseUV.x * 19.0f) * 0.25f);
+    float stepX = sign(deltaPx.x) * floor(abs(deltaPx.x) + phaseX);
+    float stepY = sign(deltaPx.y) * floor(abs(deltaPx.y) + phaseY);
+    return baseUV + float2(stepX, stepY) / texSize;
+}
+
 static inline float sampleWave(device const ShaderWaveformBuffer &waveform, uint channel, float x) {
     float scaled = clamp(x, 0.0f, 1.0f) * float(SHADER_WAVEFORM_SAMPLES - 1);
     uint i0 = min(uint(SHADER_WAVEFORM_SAMPLES - 1), uint(floor(scaled)));
@@ -108,7 +126,9 @@ kernel void translateKernel(
             break;
     }
 
-    float sampled = sampleField(previous, clamp(srcUV, float2(0.001f), float2(0.999f)), retro);
+    float2 texSize = float2(previous.get_width(), previous.get_height());
+    float2 advectedUV = resolveAdvectedUV(uv, srcUV, texSize, u.frame, retro);
+    float sampled = sampleField(previous, clamp(advectedUV, float2(0.001f), float2(0.999f)), retro);
     output.write(float4(sampled, 0.0f, 0.0f, 1.0f), p);
 }
 
@@ -123,6 +143,7 @@ kernel void feedbackKernel(
     if (p.x >= width || p.y >= height) return;
 
     float2 uv = (float2(p) + 0.5f) / float2(width, height);
+    float2 texSize = float2(previous.get_width(), previous.get_height());
     float2 texel = 1.0f / kVirtualGrid;
     bool retro = (u.renderFlags & SHADER_FLAG_RETRO_GRID) != 0u;
     float speed = clamp(u.speed, 0.05f, 2.5f);
@@ -135,7 +156,7 @@ kernel void feedbackKernel(
 
     switch (u.feedbackID) {
         case 1u: { // flameUp
-            float2 src = uv + float2(0.0f, texel.y * flowScale);
+            float2 src = resolveAdvectedUV(uv, uv + float2(0.0f, texel.y * flowScale), texSize, u.frame, retro);
             float c = sampleField(previous, src, retro);
             float n = (
                 sampleField(previous, src + float2(texel.x, 0.0f), retro) +
@@ -149,7 +170,7 @@ kernel void feedbackKernel(
         case 2u: { // flameSide
             float angle = (u.rotation - 0.5f) * kTwoPi;
             float2 dir = float2(cos(angle), sin(angle));
-            float2 src = uv - dir * texel * flowScale * 1.25f;
+            float2 src = resolveAdvectedUV(uv, uv - dir * texel * flowScale * 1.25f, texSize, u.frame, retro);
             float2 perp = float2(-dir.y, dir.x) * texel;
             float c = sampleField(previous, src, retro);
             float streak = (
@@ -163,8 +184,10 @@ kernel void feedbackKernel(
         }
         case 3u: { // water
             float shimmer = sin(uv.x * 24.0f + u.simTime * 0.06f) * texel.y * (0.8f + u.warp * 1.6f) * speed;
-            float up = sampleField(previous, uv + float2(0.0f, texel.y * 1.2f * speed + shimmer), retro);
-            float down = sampleField(previous, uv - float2(0.0f, texel.y * 1.2f * speed - shimmer), retro);
+            float2 upUV = resolveAdvectedUV(uv, uv + float2(0.0f, texel.y * 1.2f * speed + shimmer), texSize, u.frame, retro);
+            float2 downUV = resolveAdvectedUV(uv, uv - float2(0.0f, texel.y * 1.2f * speed - shimmer), texSize, u.frame, retro);
+            float up = sampleField(previous, upUV, retro);
+            float down = sampleField(previous, downUV, retro);
             float left = sampleField(previous, uv - float2(texel.x, 0.0f), retro);
             float right = sampleField(previous, uv + float2(texel.x, 0.0f), retro);
             float center = sampleField(previous, uv, retro);
@@ -173,7 +196,7 @@ kernel void feedbackKernel(
             break;
         }
         case 4u: { // skyline
-            float2 src = uv - float2(0.0f, texel.y * 0.45f * flowScale);
+            float2 src = resolveAdvectedUV(uv, uv - float2(0.0f, texel.y * 0.45f * flowScale), texSize, u.frame, retro);
             float lateral = (
                 sampleField(previous, src - float2(texel.x * 2.0f, 0.0f), retro) +
                 sampleField(previous, src - float2(texel.x, 0.0f), retro) +
@@ -203,8 +226,10 @@ kernel void feedbackKernel(
         case 6u: { // rippleShear
             float rowBand = sin(uv.y * 54.0f + u.simTime * 0.12f);
             float shearX = rowBand * texel.x * (1.2f + u.warp * 3.0f) * speed;
-            float s1 = sampleField(previous, uv + float2(shearX, texel.y * 0.35f * speed), retro);
-            float s2 = sampleField(previous, uv - float2(shearX * 0.5f, texel.y * 0.35f * speed), retro);
+            float2 uv1 = resolveAdvectedUV(uv, uv + float2(shearX, texel.y * 0.35f * speed), texSize, u.frame, retro);
+            float2 uv2 = resolveAdvectedUV(uv, uv - float2(shearX * 0.5f, texel.y * 0.35f * speed), texSize, u.frame, retro);
+            float s1 = sampleField(previous, uv1, retro);
+            float s2 = sampleField(previous, uv2, retro);
             value = (s1 + s2) * 0.5f * decay;
             break;
         }
@@ -222,7 +247,7 @@ kernel void feedbackKernel(
                 sway * texel.x * (0.85f + u.warp * 1.75f) * speed,
                 texel.y * flowScale * 1.30f * columnLift
             );
-            float2 src = uv + drift;
+            float2 src = resolveAdvectedUV(uv, uv + drift, texSize, u.frame, retro);
             float c = sampleField(previous, src, retro);
             float n = (
                 sampleField(previous, src + float2(texel.x * 1.15f, texel.y * 0.5f), retro) +
@@ -239,9 +264,15 @@ kernel void feedbackKernel(
             float rowIndex = floor(uv.y * kVirtualGrid.y);
             float rowJitter = fract(sin(rowIndex * 12.9898f + floor(u.simTime * 0.45f) * 4.1414f) * 43758.5453f) - 0.5f;
             float terraceWave = sin(uv.y * 38.0f + u.simTime * 0.11f) * 1.25f + rowJitter * 1.9f;
-            float2 src = uv + float2(
-                terraceWave * texel.x * (0.75f + u.warp * 2.1f) * speed,
-                texel.y * flowScale * 0.92f
+            float2 src = resolveAdvectedUV(
+                uv,
+                uv + float2(
+                    terraceWave * texel.x * (0.75f + u.warp * 2.1f) * speed,
+                    texel.y * flowScale * 0.92f
+                ),
+                texSize,
+                u.frame,
+                retro
             );
             float c = sampleField(previous, src, retro);
             float smear = (
@@ -600,7 +631,7 @@ kernel void presentKernel(
     float2 d = uv - 0.5f;
     float2 q = uv;
 
-    // All 8 DisplayTransform modes fold symmetrically around image center (0.5, 0.5).
+    // All 9 DisplayTransform modes fold symmetrically around image center (0.5, 0.5).
     switch (u.displayID) {
         case 1u: // upwards
             q = uv;
