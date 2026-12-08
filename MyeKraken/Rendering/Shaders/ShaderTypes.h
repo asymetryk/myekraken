@@ -12,6 +12,9 @@
 #define SHADER_PYRO_PARTICLES 32
 #define SHADER_WARP_RINGS 8
 
+#define SHADER_FLAG_OVERWRITE_SEED (1u << 0)
+#define SHADER_FLAG_RETRO_GRID     (1u << 1)
+
 typedef struct {
     uint64_t frame;
     uint64_t waveformSequence;
@@ -24,7 +27,7 @@ typedef struct {
     uint32_t tableID;
     uint32_t paletteID;
     uint32_t paletteModulation;
-    uint32_t reserved0;
+    uint32_t renderFlags;
     float intensity;
     float warp;
     float rotation;

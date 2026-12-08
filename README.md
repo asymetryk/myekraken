@@ -4,7 +4,7 @@
 
 ## Executive Summary
 
-MyeKraken transforms live microphone input, macOS system audio, individual application audio, or local audio files into fluid, persistent real-time visuals at 60 FPS. Instead of dozens of redundant variants, it pairs a curated set of orthogonal composable stages—**11 wave generators**, **7 feedback dynamics**, **7 procedural translation warps**, **8 centered display transforms**, **6 seed-time intensity tables**, and **8 dark-to-bright color palettes**—with continuous real-time controls for **Animation Speed**, **Audio Influence**, **Attractor Center (X/Y)**, **Intensity**, **Warp**, **Rotation**, **Diffusion**, **Decay**, and **Symmetry**. Built-in perceptual Automatic Gain Control (AGC), a floating 32-band spectrum Diagnostics HUD, preset persistence, and live single-key Cthugha controls make it responsive across everything from quiet room microphones to full-volume music playback.
+MyeKraken transforms live microphone input, macOS system audio, individual application audio, or local audio files into fluid, persistent real-time visuals at 60 FPS. Instead of dozens of redundant variants, it pairs a curated set of orthogonal composable stages—**12 wave generators**, **10 feedback dynamics**, **7 procedural translation warps**, **9 centered display transforms**, **6 seed-time intensity tables**, and **12 pure-black-anchored color palettes** (including classic Cthugha-inspired **Blue Fire**, **Solar**, **Metallic Chrome**, and **Oil Slick** ramps)—with continuous real-time controls for **Animation Speed**, **Audio Influence**, **Attractor Center (X/Y)**, **Intensity**, **Warp**, **Rotation**, **Diffusion**, **Decay**, and **Symmetry**, plus **Classic Overwrite** seeding and a **Classic 320×200 Grid** retro pixel mode. Built-in perceptual Automatic Gain Control (AGC), a floating 32-band spectrum Diagnostics HUD, 11 curated built-in presets, and live single-key Cthugha controls make it responsive across everything from quiet room microphones to full-volume music playback.
 
 For a full architectural and facility-by-facility breakdown, see [TECHNICAL.md](TECHNICAL.md).
 
@@ -37,7 +37,7 @@ For a full architectural and facility-by-facility breakdown, see [TECHNICAL.md](
    ```bash
    open ~/Library/Developer/Xcode/DerivedData/MyeKraken-*/Build/Products/Debug/MyeKraken.app
    ```
-4. Run the automated unit and Metal GPU acceptance test suite (`33` tests):
+4. Run the automated unit and Metal GPU acceptance test suite (`34` tests):
    ```bash
    make test
    ```

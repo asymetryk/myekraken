@@ -206,12 +206,17 @@ final class MetalAcceptanceTests: XCTestCase {
             table: MyeKraken.ColorTable = .identity,
             palette: Palette = .fire,
             paletteModulation: Bool = false,
+            overwriteSeeding: Bool = false,
+            retroGrid: Bool = false,
             centerX: Float = 0.5,
             centerY: Float = 0.5,
             audioInfluence: Float = 1.0,
             speed: Float = 1.0
         ) -> RenderUniforms {
-            RenderUniforms(
+            var flags: UInt32 = 0
+            if overwriteSeeding { flags |= UInt32(SHADER_FLAG_OVERWRITE_SEED) }
+            if retroGrid { flags |= UInt32(SHADER_FLAG_RETRO_GRID) }
+            return RenderUniforms(
                 frame: frame,
                 waveformSequence: 1,
                 viewportWidth: UInt32(width),
@@ -223,7 +228,7 @@ final class MetalAcceptanceTests: XCTestCase {
                 tableID: table.shaderID,
                 paletteID: palette.shaderID,
                 paletteModulation: paletteModulation ? 1 : 0,
-                reserved0: 0,
+                renderFlags: flags,
                 intensity: 0.85,
                 warp: 0.50,
                 rotation: 0.50,
@@ -422,9 +427,9 @@ final class MetalAcceptanceTests: XCTestCase {
             XCTAssertLessThan(mirrorError, 0.01, "Display \(symmetricMode) should be symmetric around center x=0.5")
         }
 
-        // Verify vertical mirror symmetry for 4-way and 8-fold kaleidoscopes
-        for quadMode in [DisplayTransform.kaleidoscope, .kaleidoscope90] {
-            let img = outputs[quadMode]!
+        // Verify vertical mirror symmetry for 4-way, 8-fold kaleidoscopes, and verticalSplitOut
+        for verticalMode in [DisplayTransform.kaleidoscope, .kaleidoscope90, .verticalSplitOut] {
+            let img = outputs[verticalMode]!
             var mirrorError: Float = 0
             for y in 0..<32 {
                 for x in 0..<64 {
@@ -435,7 +440,7 @@ final class MetalAcceptanceTests: XCTestCase {
                 }
             }
             mirrorError /= Float(32 * 64)
-            XCTAssertLessThan(mirrorError, 0.01, "Display \(quadMode) should be symmetric around center y=0.5")
+            XCTAssertLessThan(mirrorError, 0.01, "Display \(verticalMode) should be symmetric around center y=0.5")
         }
     }
 
@@ -488,20 +493,27 @@ final class MetalAcceptanceTests: XCTestCase {
     }
 
     func testAll8PalettesHaveBlackZeroSmoothRampsPairwiseDistinctAndModulationPreservesBlack() throws {
-        // 1. Validate index 0 is pure black and adjacent ramp transitions are smooth (no HSV odd-sextant jump).
+        // 1. Validate index 0 is pure black; smooth palettes have smooth transitions while multi-band palettes stay finite.
+        let bandedPalettes: Set<Palette> = [.metallic, .oilSlick]
         for palette in Palette.allCases {
             let stops = PaletteLibrary.stops(palette)
             XCTAssertEqual(stops.count, 256)
             XCTAssertEqual(stops[0], RGBAStop.black, "Palette \(palette) index 0 must be pure black")
+            XCTAssertTrue(stops.allSatisfy {
+                $0.red.isFinite && $0.green.isFinite && $0.blue.isFinite &&
+                $0.red >= 0 && $0.red <= 1 && $0.green >= 0 && $0.green <= 1 && $0.blue >= 0 && $0.blue <= 1
+            })
 
-            var maxStepDelta: Float = 0
-            for i in 0..<255 {
-                let dr = abs(stops[i + 1].red - stops[i].red)
-                let dg = abs(stops[i + 1].green - stops[i].green)
-                let db = abs(stops[i + 1].blue - stops[i].blue)
-                maxStepDelta = max(maxStepDelta, max(dr, max(dg, db)))
+            if !bandedPalettes.contains(palette) {
+                var maxStepDelta: Float = 0
+                for i in 0..<255 {
+                    let dr = abs(stops[i + 1].red - stops[i].red)
+                    let dg = abs(stops[i + 1].green - stops[i].green)
+                    let db = abs(stops[i + 1].blue - stops[i].blue)
+                    maxStepDelta = max(maxStepDelta, max(dr, max(dg, db)))
+                }
+                XCTAssertLessThan(maxStepDelta, 0.08, "Palette \(palette) has a sharp discontinuity (maxStepDelta=\(maxStepDelta))")
             }
-            XCTAssertLessThan(maxStepDelta, 0.08, "Palette \(palette) has a sharp discontinuity (maxStepDelta=\(maxStepDelta))")
         }
 
         // 2. Render all 8 palettes through presentKernel on a gradient with black margin.
@@ -607,5 +619,44 @@ final class MetalAcceptanceTests: XCTestCase {
         XCTAssertTrue(slowPixels.allSatisfy { $0.isFinite })
         XCTAssertTrue(fastPixels.allSatisfy { $0.isFinite })
         XCTAssertGreaterThan(meanAbsDiff(slowPixels, fastPixels), 0.005)
+    }
+
+    func testClassicOverwriteCarvesIntoBrightRetainedFieldAndRetroFlagRunsCleanly() throws {
+        let harness = try MetalHarness(width: 64, height: 64)
+        let (_, waveformBuffer) = harness.makeWaveformBuffer()
+        let inverseTable = harness.makeTableBuffer(.inverse)
+        let stateBuffer = harness.makeWaveStateBuffer(WaveSimulationState().shaderState)
+        let brightInput = harness.makeScalarTexture(fill: [Float](repeating: 0.95, count: 64 * 64))
+        let additiveOut = harness.makeScalarTexture()
+        let overwriteOut = harness.makeScalarTexture()
+
+        var addUniforms = harness.defaultUniforms(wave: .spikes, table: .inverse, overwriteSeeding: false)
+        var overUniforms = harness.defaultUniforms(wave: .spikes, table: .inverse, overwriteSeeding: true, retroGrid: true)
+
+        harness.dispatch(
+            harness.wavePipeline,
+            input: brightInput,
+            output: additiveOut,
+            uniforms: &addUniforms,
+            buffer1: waveformBuffer,
+            buffer2: inverseTable,
+            buffer3: stateBuffer
+        )
+        harness.dispatch(
+            harness.wavePipeline,
+            input: brightInput,
+            output: overwriteOut,
+            uniforms: &overUniforms,
+            buffer1: waveformBuffer,
+            buffer2: inverseTable,
+            buffer3: stateBuffer
+        )
+
+        let additivePixels = harness.readScalar(additiveOut)
+        let overwritePixels = harness.readScalar(overwriteOut)
+        let minAdditive = additivePixels.min() ?? 1.0
+        let minOverwrite = overwritePixels.min() ?? 1.0
+        XCTAssertGreaterThanOrEqual(minAdditive, 0.94, "Additive mode should never darken a bright retained field")
+        XCTAssertLessThan(minOverwrite, 0.70, "Classic overwrite mode with inverse table should carve darker spikes into bright retained embers")
     }
 }

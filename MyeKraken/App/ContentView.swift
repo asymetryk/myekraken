@@ -363,6 +363,18 @@ struct InspectorView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
             }
+            lockableRow(field: .overwriteSeeding) {
+                Toggle("Classic Overwrite", isOn: $model.selectedPreset.overwriteSeeding)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("Overwrite retained pixels with table-mapped wave values so waves can carve dark spikes into bright flames.")
+            }
+            lockableRow(field: .retroGrid) {
+                Toggle("Classic 320×200 Grid", isOn: $model.selectedPreset.retroGrid)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("Run the feedback buffer on a crisp retro pixel grid with nearest-neighbor sampling.")
+            }
         }
     }
 

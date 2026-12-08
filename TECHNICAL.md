@@ -4,7 +4,7 @@
 
 **MyeKraken** is a native macOS (15.0+) real-time audio visualizer inspired by the classic Cthugha aesthetic—built from scratch in **Swift 6** (`SWIFT_STRICT_CONCURRENCY: complete`), **SwiftUI**, **Core Audio**, **ScreenCaptureKit**, **Accelerate/vDSP**, and **Metal**.
 
-Rather than mechanically porting legacy DOS routines or carrying dozens of near-duplicate variants, MyeKraken uses a **curated, orthogonal pipeline**: a small set of genuinely distinct composable stages (`11` waves, `7` feedback dynamics, `7` procedural translation warps, `8` centered display transforms, `6` seed-time intensity tables, and `8` dark-to-bright color palettes) paired with continuous real-time parameters (`Animation Speed`, `Audio Influence`, `Intensity`, `Warp`, `Rotation`, `Diffusion`, `Decay`, `Symmetry`, and `Attractor Center X/Y`).
+Rather than mechanically porting legacy DOS routines or carrying dozens of near-duplicate variants, MyeKraken uses a **curated, orthogonal pipeline**: a small set of genuinely distinct composable stages (`12` waves, `10` feedback dynamics, `7` procedural translation warps, `9` centered display transforms, `6` seed-time intensity tables, and `12` pure-black-anchored color palettes) paired with continuous real-time parameters (`Animation Speed`, `Audio Influence`, `Intensity`, `Warp`, `Rotation`, `Diffusion`, `Decay`, `Symmetry`, and `Attractor Center X/Y`) plus **Classic Overwrite** seeding and an optional **Classic 320×200 Grid** nearest-neighbor simulation mode.
 
 All algorithms, shaders, palettes, intensity curves, and translation maps are clean-room implementations derived from the behavioral contracts in `cthugha-clean-room-review.md` and `myekraken-conceptualization.md`. No original Cthugha source code or binary assets are included.
 
@@ -27,7 +27,7 @@ flowchart LR
 - **Real-time audio safety:** Audio capture callbacks perform zero locks, zero heap allocations, zero logging, and zero UI/GPU work.
 - **Strict single-writer concurrency:** Lock-free ring buffers and snapshot stores separate producer and consumer ownership cleanly under Swift 6 complete concurrency checking.
 - **Compiler-verified GPU ABI:** Shared C structs (`ShaderTypes.h`) are imported by both Swift and Metal, guaranteeing identical byte layouts without manual duplication or unsafe pointer aliasing.
-- **Resolution-independent feedback:** Intermediate textures store single-channel `.r16Float` intensity values sampled bilinearly relative to a virtual `320×200` grid so motion and diffusion feel consistent across 1× and Retina displays.
+- **Resolution-independent feedback & optional retro pixel grid:** Intermediate textures store single-channel `.r16Float` intensity values sampled relative to a virtual `320×200` grid so motion and diffusion feel consistent across 1× and Retina displays, with an optional **Classic 320×200 Grid** mode that runs the simulation on an aspect-matched `400×250` buffer with nearest-neighbor sampling for crisp DOS-era pixel stepping.
 - **Time-scaled evolution:** A continuous `simTime` clock and exponential decay scaling allow the animation speed (`0.10×–2.00×`) to slow down to classic DOS pacing while still presenting smoothly at 60 FPS.
 
 ---
@@ -107,7 +107,7 @@ Eliminate silent field-offset mismatches and Swift struct-layout undefined behav
 ### Technical Overview (`MyeKraken/Rendering/Shaders/ShaderTypes.h`, `module.modulemap`, `RenderUniforms.swift`)
 - Exposed to Swift via Clang module `ShaderTypes` (`SWIFT_INCLUDE_PATHS` / `HEADER_SEARCH_PATHS` / `MTL_HEADER_SEARCH_PATHS` in `project.yml`) and included in Metal via `#include "ShaderTypes.h"`.
 - Defines three explicitly padded, 8/16-byte-aligned C structs:
-  - `ShaderRenderUniforms` (typealiased as `RenderUniforms` in Swift): frame counters, viewport size, effect/table/palette IDs, `paletteModulation`, all visual parameters (`intensity`, `warp`, `rotation`, `diffusion`, `decay`, `symmetry`, `centerX`, `centerY`, `audioInfluence`, `speed`, `simTime`), and audio-influence-scaled features (`rms`, `peak`, `bass`, `mid`, `treble`, `flux`, `transient`).
+  - `ShaderRenderUniforms` (typealiased as `RenderUniforms` in Swift): frame counters, viewport size, effect/table/palette IDs, `paletteModulation`, `renderFlags` (`SHADER_FLAG_OVERWRITE_SEED`, `SHADER_FLAG_RETRO_GRID`), all visual parameters (`intensity`, `warp`, `rotation`, `diffusion`, `decay`, `symmetry`, `centerX`, `centerY`, `audioInfluence`, `speed`, `simTime`), and audio-influence-scaled features (`rms`, `peak`, `bass`, `mid`, `treble`, `flux`, `transient`).
   - `ShaderWaveformBuffer`: contiguous `float left[320]` and `float right[320]` arrays (`2560` bytes).
   - `ShaderWaveState`: persistent state arrays for stateful wave modes (`scanPhase`, `lightningPoints[16]`, `fireFlies[2]` + `fireFlyTrail[16]`, `zippy[2]` + `zippyTrail[16]`, `pyroParticles[32]` + `pyroMeta[32]`, `warpRings[8]` + `warpMeta[8]`).
 
@@ -128,6 +128,7 @@ Recreate Cthugha's fluid, trailing, feedback-driven visual identity natively on 
     - With translation: `A → translateKernel → B → feedbackKernel → scratch → waveKernel → B → presentKernel → drawable`
     - Without translation (`TranslationMap.none`): `A → feedbackKernel → scratch → waveKernel → B → presentKernel → drawable`
     - Swaps retained index `A ↔ B` after commit.
+  - **Dynamic Retro Simulation Grid:** When `retroGrid` is enabled, `MetalRenderer` dynamically reallocates the three `.private` `.r16Float` simulation textures to an aspect-matched `400×250`-class retro grid (preserving circular proportions on any display aspect ratio) while `presentKernel` still renders to the full Retina drawable using `nearestSampler`.
   - **Waveform AGC:** Before uploading the 320-sample stereo buffer (and feeding `WaveSimulationState`), `autoGainNormalize` tracks a smooth peak envelope with a `-55 dBFS` noise gate and soft `tanh` saturation (up to `14×` boost) so normal music and mic audio sweep cleanly across the canvas.
   - **Continuous Animation Speed:** Multiplies frame `dt` by `VisualParameters.speedMultiplier` (`0.10×–2.00×`) to advance `simulationTime` (virtual 60 Hz frame units) and scaled `dt` for `WaveSimulationState`.
   - Publishes throttled `MetricsSnapshot` updates (smoothed FPS, drawable size, frame count, waveform sequence, GPU command buffer errors) back to `AppModel`.
@@ -140,34 +141,34 @@ Recreate Cthugha's fluid, trailing, feedback-driven visual identity natively on 
     - `pyro`: 32-particle firework bursts launched on transients/beats with vertical gravity and horizontal side-wall bounce.
     - `warp`: 8 expanding, rotating spoke-modulated rings triggered on beats with radial deceleration.
 - **Compute Kernels (`MyeKraken/Rendering/Shaders/Visualizer.metal`):**
-  - Uses normalized bilinear sampling (`linearSampler`) and virtual `320×200` texel units (`kVirtualGrid`) for resolution-independent motion.
+  - Uses normalized bilinear sampling (`linearSampler`) in smooth mode or `nearestSampler` when `SHADER_FLAG_RETRO_GRID` is set, with virtual `320×200` texel units (`kVirtualGrid`) for resolution-independent motion.
   - `translateKernel`: Anchors `swirl`, `zoomOut`, `zoomIn`, `orbit`, `tunnel`, and `ripple` around `(u.centerX, u.centerY)` with audio-surged (`bass`/`flux`/`transient`) and `u.speed`-scaled warp strength.
-  - `feedbackKernel`: Implements `flameUp`, `flameSide` (steered by `rotation`), `water`, `skyline`, `weird` (quantized bitwise-OR/max mix), `rippleShear`, and `fade`. Applies exponential speed-compensated decay (`pow(baseDecay, speed)`) and diffusion scaling (`1 - pow(1 - rawDiffusion, speed)`) so slower speeds keep full trail height without over-blurring.
-  - `waveKernel`: Renders all 11 wave archetypes anchored around `(u.centerX, u.centerY)` with `rotation`, `symmetry`, dynamic audio-scaled stroke thickness, and `audioInfluence`-scaled waveform displacement. Applies the canonical 256-entry intensity table (`IntensityTableLibrary.swift`) **at seed time** (`seed = coverage * lookupTable(...)`) so unseeded background pixels stay `0.0` (pure black) even for `inverse` or `centerPeak` tables.
-  - `presentKernel`: Applies all 8 centered `DisplayTransform` UV folds around `(0.5, 0.5)`, maps intensity `0..1` to the 256-stop RGBA palette, and optionally shifts non-zero indices `1...255` when `paletteModulation` is active while always preserving index `0` as pure black.
+  - `feedbackKernel`: Implements `flameUp`, `flameSide` (steered by `rotation`), `water`, `skyline`, `weird` (quantized bitwise-OR/max mix), `rippleShear`, `fade`, `solarFlame` (organic lateral curl, column-varying lift, and uneven ember cooling), `oilShimmer` (upward-rising anisotropic horizontal smear with scanline jitter), and `chromeCell` (crisp nearest-neighbor cellular bevel extrusion with junction speckling and hard black cutoff). Applies exponential speed-compensated decay (`pow(baseDecay, speed)`) and diffusion scaling (`1 - pow(1 - rawDiffusion, speed)`) so slower speeds keep full trail height without over-blurring.
+  - `waveKernel`: Renders all 12 wave archetypes (including `filledRibbon`, a solid filled-to-baseline waveform with a hot core centerline) anchored around `(u.centerX, u.centerY)` with `rotation`, `symmetry`, dynamic audio-scaled stroke thickness, and `audioInfluence`-scaled waveform displacement. Applies the canonical 256-entry intensity table (`IntensityTableLibrary.swift`) **at seed time** so unseeded background pixels stay `0.0` (pure black). Supports both additive (`max(retained, seed * gain)`) and **Classic Overwrite** (`mix(retained, tableMapped * gain, coverage)`) compositing so waves paired with tables like `inverse` can carve dark contrasting spikes directly through bright embers.
+  - `presentKernel`: Applies all 9 centered `DisplayTransform` UV folds around `(0.5, 0.5)`—with `kaleidoscope`, `kaleidoscope90`, and `verticalSplitOut` mirroring the upper active flame half (`0.5 - abs(d.y)`) so upward flames radiate symmetrically both up and down—maps intensity `0..1` to the 256-stop RGBA palette, and optionally shifts non-zero indices `1...255` when `paletteModulation` is active while always preserving index `0` as pure black.
 
 ---
 
 ## 6. Curated Effect Registries, Palettes & Presets
 
 ### Executive Summary
-Effects are organized into six compact, non-redundant registries with deterministic IDs, pure-black-anchored palettes, seven curated built-in presets, and versioned JSON persistence that automatically migrates legacy v1 and v2 presets to schema v3.
+Effects are organized into six compact, non-redundant registries with deterministic IDs, pure-black-anchored palettes (spanning smooth gradients, backlit fire, sculpted chrome bevels, and multi-cycle iridescent ramps), eleven curated built-in presets, and versioned JSON persistence that automatically migrates legacy v1 and v2 presets to schema v3.
 
 ### Purpose
 Ensure every user-facing choice creates an unmistakable visual change, preserve user presets across upgrades, and prevent accidental deletion of built-in presets.
 
 ### Technical Overview (`MyeKraken/Presets/VisualPreset.swift`, `PresetStore.swift`, `PresetRandomizer.swift`, `IntensityTableLibrary.swift`)
 - **Curated Registries (Zero Stubs):**
-  - **`WaveEffect` (11):** `waveform`, `dots`, `spikes`, `lissajous`, `scanSweep`, `lightning`, `fireFlies`, `zippy`, `spiral`, `pyro`, `warp`
-  - **`FeedbackEffect` (7):** `flameUp`, `flameSide`, `water`, `skyline`, `weird`, `rippleShear`, `fade`
+  - **`WaveEffect` (12):** `waveform`, `dots`, `spikes`, `lissajous`, `scanSweep`, `lightning`, `fireFlies`, `zippy`, `spiral`, `pyro`, `warp`, `filledRibbon`
+  - **`FeedbackEffect` (10):** `flameUp`, `flameSide`, `water`, `skyline`, `weird`, `rippleShear`, `fade`, `solarFlame`, `oilShimmer`, `chromeCell`
   - **`TranslationMap` (7):** `none` (`0`, bypass), `swirl`, `zoomOut`, `zoomIn`, `orbit`, `tunnel`, `ripple`
-  - **`DisplayTransform` (8):** `upwards`, `downwards`, `horizontalSplitOut`, `horizontalSplitIn`, `kaleidoscope`, `rotate90Mirror`, `rotate90MirrorReversed`, `kaleidoscope90`
+  - **`DisplayTransform` (9):** `upwards`, `downwards`, `horizontalSplitOut`, `horizontalSplitIn`, `kaleidoscope`, `rotate90Mirror`, `rotate90MirrorReversed`, `kaleidoscope90`, `verticalSplitOut`
   - **`ColorTable` (6):** `identity`, `inverse`, `centerPeak`, `centerValley`, `threshold`, `harmonicPulse`
-  - **`Palette` (8):** `fire`, `ice`, `electric`, `psychedelic`, `ember`, `ocean`, `neon`, `monochrome`
-- **Palettes (`PaletteLibrary`):** Every palette guarantees exact pure black `(0, 0, 0, 1)` at index `0` and smooth dark-to-bright ramps across `1...255` (with corrected continuous HSV sextant math for `electric` and `psychedelic`).
+  - **`Palette` (12):** `fire`, `ice`, `electric`, `psychedelic`, `ember`, `ocean`, `neon`, `monochrome`, `blueFire`, `solar`, `metallic`, `oilSlick`
+- **Palettes (`PaletteLibrary`):** Every palette guarantees exact pure black `(0, 0, 0, 1)` at index `0`. Smooth palettes use continuous ramps (with corrected HSV sextant math for `electric` and `psychedelic`), while classic Cthugha-inspired palettes add backlit cyan-core fire (`blueFire`), smoky-tail thermal plasma (`solar`), beveled silver with iridescent accent bands (`metallic`), and multi-cycle rainbow stratification (`oilSlick`).
 - **Schema v3 & Persistence (`PresetStore`):**
-  - `VisualPreset.init(from:)` migrates legacy v1 and v2 raw values cleanly into v3 enums and defaults newer parameters (`centerX = 0.5`, `centerY = 0.5`, `audioInfluence = 1.0`, `speed = 0.5`, `translationMap = .none`, `paletteModulation = false`) when loading older JSON.
-  - Seven built-in presets (`Classic Fire`, `Orbital Vortex`, `Lissajous Kaleidoscope`, `Pyro Burst`, `Warp Tunnel`, `Zippy Plasma`, `Skyline Lightning`) use fixed deterministic UUIDs protected from deletion; user presets persist atomically to `~/Library/Application Support/MyeKraken/presets.json`.
+  - `VisualPreset.init(from:)` migrates legacy v1 and v2 raw values cleanly into v3 enums and defaults newer fields (`centerX = 0.5`, `centerY = 0.5`, `audioInfluence = 1.0`, `speed = 0.5`, `translationMap = .none`, `paletteModulation = false`, `overwriteSeeding = false`, `retroGrid = false`) when loading older JSON.
+  - Eleven built-in presets (`Classic Fire`, `Orbital Vortex`, `Lissajous Kaleidoscope`, `Pyro Burst`, `Warp Tunnel`, `Zippy Plasma`, `Skyline Lightning`, plus classic-style `Blue Fire`, `Metallic Lightning`, `Solar Flare`, and `Oil Shimmer`) use fixed deterministic UUIDs protected from deletion; user presets persist atomically to `~/Library/Application Support/MyeKraken/presets.json`.
 - **Deterministic Randomization (`PresetRandomizer`):** Uses `SplitMix64` to mutate unlocked effect and parameter fields deterministically while respecting `VisualPreset.lockedFields`.
 
 ---
@@ -199,7 +200,7 @@ Keep controls unobtrusive during playback while surfacing full audio and GPU tel
 - **App State (`AppModel`):** `@MainActor @Observable` coordinator wiring `AudioCoordinator`, `RealtimeAudioHub`, `AudioAnalyzer`, `PresetStore`, `AutomaticSelectionController`, and renderer metrics polling (~15 Hz while running).
 - **Inspector & Parameters (`InspectorView`):**
   - Grouped audio source picker (Input Devices, System Audio, Applications, Audio Files), Start/Stop/Refresh/Choose Audio File controls, and **Enable System Audio…** / **Settings** buttons when Screen & System Audio permission isn't granted.
-  - Preset selector, Save/Duplicate/Delete, Lock/Auto-Cycle/Randomize, per-field lockable effect pickers, and sliders for **Animation Speed** (`0.10×–2.00×`), **Audio Influence** (`0%–100%`), `Intensity`, `Warp`, `Rotation`, `Diffusion`, `Decay`, `Symmetry`, plus **Attractor Center X / Y** (`-0.50` to `+0.50`) with one-click **Reset**.
+  - Preset selector, Save/Duplicate/Delete, Lock/Auto-Cycle/Randomize, per-field lockable effect pickers, **Palette Modulation**, **Classic Overwrite**, and **Classic 320×200 Grid** toggles, and sliders for **Animation Speed** (`0.10×–2.00×`), **Audio Influence** (`0%–100%`), `Intensity`, `Warp`, `Rotation`, `Diffusion`, `Decay`, `Symmetry`, plus **Attractor Center X / Y** (`-0.50` to `+0.50`) with one-click **Reset**.
 - **Floating Diagnostics HUD (`DiagnosticsOverlayView`):** Top-left `.ultraThinMaterial` overlay toggleable via the bottom-left bar or `⌥⌘D` (stays visible even when controls are hidden). Displays active source, FPS, audio sequence, RMS/Peak, live 32-band `BandSpectrumMiniView`, `B / M / T / F / Beat` feature levels, analyzer latency/sample rate/drops/discontinuities/backlog, canvas resolution, frame count, and GPU errors.
 - **Permissions & Entitlements:**
   - `Config/Info.plist` declares `NSMicrophoneUsageDescription`, `NSAudioCaptureUsageDescription`, and `NSScreenCaptureUsageDescription`.
@@ -211,14 +212,14 @@ Keep controls unobtrusive during playback while surfacing full audio and GPU tel
 ## 9. Build System, Packaging & Automated Verification
 
 ### Executive Summary
-Project generation is declarative via XcodeGen (`project.yml`), local builds use ad-hoc signing with a stable designated requirement for macOS TCC compatibility, and a 33-test suite validates concurrency safety, audio analysis, preset migration, and exhaustive pairwise GPU output across every curated effect.
+Project generation is declarative via XcodeGen (`project.yml`), local builds use ad-hoc signing with a stable designated requirement for macOS TCC compatibility, and a 34-test suite validates concurrency safety, audio analysis, preset migration, and exhaustive pairwise GPU output across every curated effect.
 
 ### Purpose
 Keep builds reproducible without hand-editing `.pbxproj` files and verify both engine safety and visual distinctness automatically on every change.
 
 ### Technical Overview (`project.yml`, `Makefile`, `Scripts/archive.sh`, `MyeKrakenTests/`)
 - **Project Generation & Signing:** `project.yml` generates `MyeKraken.xcodeproj` with Swift 6 (`SWIFT_STRICT_CONCURRENCY: complete`) and macOS 15.0 deployment target. `Makefile` builds with `CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-"` and an explicit designated requirement (`designated => identifier "com.myekraken.MyeKraken"`) so macOS TCC matches rebuilds cleanly; `Scripts/archive.sh` handles signed Developer ID archive, export, notarization, and stapling.
-- **Automated Test Suite (`33` XCTest cases across 3 files):**
+- **Automated Test Suite (`34` XCTest cases across 3 files):**
   - `MyeKrakenTests/CoreTests.swift`: Validates built-in presets, deterministic IDs, and curated registry counts/unique `shaderID` ranges (`RegistryMatrixTests`).
   - `MyeKrakenTests/FocusedTests.swift`: Covers `AudioRingBuffer` wraparound/drop-newest and multi-threaded concurrent overflow/reset stress; `AudioCoordinator` source-loss and stale-start race protection; `AudioAnalyzer` stop/no-deadlock, silence decay, sine band isolation, impulse finiteness, and `-20 dBFS` AGC + 32-band spectrum height; `FileAudioSource` non-hanging WAV playback; `RealtimeAudioHub` stereo assembly and atomic reset; `PresetStore` CRUD and built-in protection; v1/v2 → v3 preset migration; and `ShaderTypes` layout alignment.
-  - `MyeKrakenTests/MetalAcceptanceTests.swift`: Executes live offscreen Metal compute passes verifying **every pairwise combination** across all 7 feedbacks, 11 waves, 7 translation maps (plus `.none` identity), 8 centered/symmetric display transforms, 6 seed-time color tables (confirming pure-black unseeded backgrounds), 8 palettes (black index `0`, smooth HSV ramps, `paletteModulation` preserving black), attractor center offset, audio influence, animation speed scaling, and 120-frame finite stability.
+  - `MyeKrakenTests/MetalAcceptanceTests.swift`: Executes live offscreen Metal compute passes verifying **every pairwise combination** across all 10 feedbacks, 12 waves, 7 translation maps (plus `.none` identity), 9 centered/symmetric display transforms, 6 seed-time color tables (confirming pure-black unseeded backgrounds), 12 palettes (black index `0`, smooth ramps on monotonic palettes, `paletteModulation` preserving black), classic overwrite carving and retro-grid flag execution, attractor center offset, audio influence, animation speed scaling, and 120-frame finite stability.

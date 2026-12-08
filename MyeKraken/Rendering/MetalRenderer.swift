@@ -30,6 +30,9 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private var paletteBuffers: [MTLBuffer] = []
     private var tableBuffers: [MTLBuffer] = []
     private var waveStateBuffers: [MTLBuffer] = []
+    private var simulationDevice: MTLDevice?
+    private var lastDrawableSize = CGSize.zero
+    private var currentRetroGrid = false
     private var metrics = MetricsSnapshot()
     private var lastFrameTime = CACurrentMediaTime()
     private var lastMetricsPublishTime: CFTimeInterval = 0
@@ -54,10 +57,12 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         guard let device = view.device else { return }
+        simulationDevice = device
+        lastDrawableSize = size
         queue = queue ?? device.makeCommandQueue()
         do {
             try makePipelines(device: device)
-            try makeResources(device: device, size: size)
+            try makeResources(device: device, size: size, retroGrid: configuration.retroGrid)
             metrics.drawableSize = size
             metrics.rendererError = nil
         } catch {
@@ -88,6 +93,16 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             onMetricsUpdate?(metrics)
         }
         onFrameTick?(frame, features)
+
+        if configuration.retroGrid != currentRetroGrid,
+           let device = simulationDevice ?? view.device {
+            let targetSize = lastDrawableSize.width > 0 ? lastDrawableSize : view.drawableSize
+            do {
+                try makeSimulationTextures(device: device, size: targetSize, retroGrid: configuration.retroGrid)
+            } catch {
+                metrics.rendererError = error.localizedDescription
+            }
+        }
 
         guard let drawable = view.currentDrawable,
               textures.count == 3,
@@ -228,17 +243,39 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         presentPipeline = try device.makeComputePipelineState(function: present)
     }
 
-    private func makeResources(device: MTLDevice, size: CGSize) throws {
+    private static func simulationDimensions(for size: CGSize, retroGrid: Bool) -> (width: Int, height: Int) {
+        let w = max(1, Int(size.width))
+        let h = max(1, Int(size.height))
+        guard retroGrid else { return (w, h) }
+        let aspect = Double(h) / Double(w)
+        let simWidth = 400
+        let simHeight = max(180, min(320, Int(round(Double(simWidth) * aspect))))
+        return (simWidth, simHeight)
+    }
+
+    private func makeSimulationTextures(device: MTLDevice, size: CGSize, retroGrid: Bool) throws {
+        let dims = Self.simulationDimensions(for: size, retroGrid: retroGrid)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .r16Float,
-            width: max(1, Int(size.width)),
-            height: max(1, Int(size.height)),
+            width: dims.width,
+            height: dims.height,
             mipmapped: false
         )
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .private
 
         let newTextures = (0..<3).compactMap { _ in device.makeTexture(descriptor: descriptor) }
+        guard newTextures.count == 3 else {
+            throw RendererError.resources
+        }
+        textures = newTextures
+        currentRetroGrid = retroGrid
+        index = 0
+        clearTextures()
+    }
+
+    private func makeResources(device: MTLDevice, size: CGSize, retroGrid: Bool) throws {
+        try makeSimulationTextures(device: device, size: size, retroGrid: retroGrid)
         let newWaveformBuffers = (0..<3).compactMap { _ in
             device.makeBuffer(length: MemoryLayout<ShaderWaveformBuffer>.stride, options: .storageModeShared)
         }
@@ -251,21 +288,17 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         let newWaveStateBuffers = (0..<3).compactMap { _ in
             device.makeBuffer(length: MemoryLayout<ShaderWaveState>.stride, options: .storageModeShared)
         }
-        guard newTextures.count == 3,
-              newWaveformBuffers.count == 3,
+        guard newWaveformBuffers.count == 3,
               newPaletteBuffers.count == 3,
               newTableBuffers.count == 3,
               newWaveStateBuffers.count == 3 else {
             throw RendererError.resources
         }
 
-        textures = newTextures
         waveformBuffers = newWaveformBuffers
         paletteBuffers = newPaletteBuffers
         tableBuffers = newTableBuffers
         waveStateBuffers = newWaveStateBuffers
-        index = 0
-        clearTextures()
     }
 
     private func encode(

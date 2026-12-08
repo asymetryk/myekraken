@@ -29,6 +29,7 @@ public enum WaveEffect: String, Codable, CaseIterable, Sendable {
     case spiral
     case pyro
     case warp
+    case filledRibbon
 
     public var shaderID: UInt32 {
         UInt32(Self.allCases.firstIndex(of: self)! + 1)
@@ -47,6 +48,7 @@ public enum WaveEffect: String, Codable, CaseIterable, Sendable {
         case .spiral: return "Spiral"
         case .pyro: return "Pyro"
         case .warp: return "Warp"
+        case .filledRibbon: return "Filled Ribbon"
         }
     }
 }
@@ -59,6 +61,9 @@ public enum FeedbackEffect: String, Codable, CaseIterable, Sendable {
     case weird
     case rippleShear
     case fade
+    case solarFlame
+    case oilShimmer
+    case chromeCell
 
     public var shaderID: UInt32 {
         UInt32(Self.allCases.firstIndex(of: self)! + 1)
@@ -73,6 +78,9 @@ public enum FeedbackEffect: String, Codable, CaseIterable, Sendable {
         case .weird: return "Weird"
         case .rippleShear: return "Ripple Shear"
         case .fade: return "Fade"
+        case .solarFlame: return "Solar Flame"
+        case .oilShimmer: return "Oil Shimmer"
+        case .chromeCell: return "Chrome Cellular"
         }
     }
 }
@@ -112,6 +120,7 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
     case rotate90Mirror
     case rotate90MirrorReversed
     case kaleidoscope90
+    case verticalSplitOut
 
     public var shaderID: UInt32 {
         UInt32(Self.allCases.firstIndex(of: self)! + 1)
@@ -127,6 +136,7 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
         case .rotate90Mirror: return "90° Mirror"
         case .rotate90MirrorReversed: return "90° Mirror Reversed"
         case .kaleidoscope90: return "90° Kaleidoscope"
+        case .verticalSplitOut: return "Vertical Split Out"
         }
     }
 }
@@ -164,13 +174,30 @@ public enum Palette: String, Codable, CaseIterable, Sendable {
     case ocean
     case neon
     case monochrome
+    case blueFire
+    case solar
+    case metallic
+    case oilSlick
 
     public var shaderID: UInt32 {
         UInt32(Self.allCases.firstIndex(of: self)! + 1)
     }
 
     public var label: String {
-        rawValue.capitalized
+        switch self {
+        case .fire: return "Fire"
+        case .ice: return "Ice"
+        case .electric: return "Electric"
+        case .psychedelic: return "Psychedelic"
+        case .ember: return "Ember"
+        case .ocean: return "Ocean"
+        case .neon: return "Neon"
+        case .monochrome: return "Monochrome"
+        case .blueFire: return "Blue Fire"
+        case .solar: return "Solar"
+        case .metallic: return "Metallic Chrome"
+        case .oilSlick: return "Oil Slick"
+        }
     }
 }
 
@@ -243,6 +270,53 @@ public enum PaletteLibrary {
                 ])
             case .monochrome:
                 return RGBAStop(red: t, green: t, blue: t)
+            case .blueFire:
+                // Classic backlit blue fire: cobalt -> electric blue -> ice-white halo -> saturated cyan core.
+                return gradient(t, stops: [
+                    (0.0, RGBAStop(red: 0.0, green: 0.0, blue: 0.0)),
+                    (0.24, RGBAStop(red: 0.01, green: 0.08, blue: 0.48)),
+                    (0.54, RGBAStop(red: 0.06, green: 0.42, blue: 0.96)),
+                    (0.76, RGBAStop(red: 0.56, green: 0.86, blue: 1.0)),
+                    (0.88, RGBAStop(red: 0.96, green: 0.99, blue: 1.0)),
+                    (1.0, RGBAStop(red: 0.14, green: 0.98, blue: 0.98))
+                ])
+            case .solar:
+                // Classic solar flare: muted smoky maroon tail -> crimson -> scarlet -> orange -> golden yellow -> white-hot.
+                return gradient(t, stops: [
+                    (0.0, RGBAStop(red: 0.0, green: 0.0, blue: 0.0)),
+                    (0.14, RGBAStop(red: 0.24, green: 0.12, blue: 0.11)),
+                    (0.32, RGBAStop(red: 0.62, green: 0.06, blue: 0.02)),
+                    (0.54, RGBAStop(red: 0.94, green: 0.22, blue: 0.02)),
+                    (0.74, RGBAStop(red: 1.0, green: 0.62, blue: 0.06)),
+                    (0.89, RGBAStop(red: 1.0, green: 0.92, blue: 0.34)),
+                    (1.0, RGBAStop(red: 1.0, green: 0.99, blue: 0.88))
+                ])
+            case .metallic:
+                // Sculpted chrome/silver bevel ramps punctuated by sharp iridescent accents (magenta, neon green, cyan, crimson).
+                return gradient(t, stops: [
+                    (0.0, RGBAStop(red: 0.0, green: 0.0, blue: 0.0)),
+                    (0.07, RGBAStop(red: 0.14, green: 0.15, blue: 0.18)),
+                    (0.18, RGBAStop(red: 0.62, green: 0.65, blue: 0.70)),
+                    (0.24, RGBAStop(red: 0.96, green: 0.98, blue: 1.0)),
+                    (0.29, RGBAStop(red: 0.22, green: 0.24, blue: 0.28)),
+                    (0.36, RGBAStop(red: 0.94, green: 0.12, blue: 0.42)),
+                    (0.42, RGBAStop(red: 0.98, green: 0.86, blue: 0.20)),
+                    (0.48, RGBAStop(red: 0.14, green: 0.92, blue: 0.36)),
+                    (0.55, RGBAStop(red: 0.20, green: 0.22, blue: 0.26)),
+                    (0.68, RGBAStop(red: 0.76, green: 0.80, blue: 0.86)),
+                    (0.76, RGBAStop(red: 0.98, green: 0.99, blue: 1.0)),
+                    (0.82, RGBAStop(red: 0.08, green: 0.78, blue: 0.98)),
+                    (0.89, RGBAStop(red: 0.96, green: 0.18, blue: 0.84)),
+                    (0.95, RGBAStop(red: 0.84, green: 0.88, blue: 0.92)),
+                    (1.0, RGBAStop(red: 1.0, green: 1.0, blue: 1.0))
+                ])
+            case .oilSlick:
+                // Multi-cycle iridescent rainbow / oil-sheen stratification across 1...255 with pure black at 0.
+                let rampIn = min(1.0, t / 0.06)
+                let hue = 0.76 + 2.35 * t
+                let sat: Float = 0.94 - 0.14 * max(0.0, (t - 0.85) / 0.15)
+                let val: Float = rampIn * (0.68 + 0.32 * sin(t * 2.35 * 2.0 * Float.pi + 0.5) * 0.5 + 0.16 * t)
+                return RGBAStop(hue: hue, saturation: sat, value: min(1.0, max(0.0, val)))
             }
         }
     }
@@ -398,6 +472,8 @@ public enum PresetField: String, Codable, CaseIterable, Hashable, Sendable {
     case colorTable
     case palette
     case paletteModulation
+    case overwriteSeeding
+    case retroGrid
     case audioMapping
     case intensity
     case warp
@@ -424,6 +500,8 @@ public struct VisualPreset: Codable, Equatable, Identifiable, Sendable {
     public var colorTable: ColorTable
     public var palette: Palette
     public var paletteModulation: Bool
+    public var overwriteSeeding: Bool
+    public var retroGrid: Bool
     public var audioMapping: AudioMapping
     public var parameters: VisualParameters
     public var lockedFields: Set<PresetField>
@@ -439,6 +517,8 @@ public struct VisualPreset: Codable, Equatable, Identifiable, Sendable {
         colorTable: ColorTable = .identity,
         palette: Palette = .fire,
         paletteModulation: Bool = false,
+        overwriteSeeding: Bool = false,
+        retroGrid: Bool = false,
         audioMapping: AudioMapping = AudioMapping(),
         parameters: VisualParameters = VisualParameters(),
         lockedFields: Set<PresetField> = []
@@ -453,6 +533,8 @@ public struct VisualPreset: Codable, Equatable, Identifiable, Sendable {
         self.colorTable = colorTable
         self.palette = palette
         self.paletteModulation = paletteModulation
+        self.overwriteSeeding = overwriteSeeding
+        self.retroGrid = retroGrid
         self.audioMapping = audioMapping
         self.parameters = parameters
         self.lockedFields = lockedFields
@@ -495,6 +577,8 @@ public struct VisualPreset: Codable, Equatable, Identifiable, Sendable {
         colorTable = Self.migrateColorTable(tableRaw)
         palette = try container.decode(Palette.self, forKey: .palette)
         paletteModulation = try container.decodeIfPresent(Bool.self, forKey: .paletteModulation) ?? false
+        overwriteSeeding = try container.decodeIfPresent(Bool.self, forKey: .overwriteSeeding) ?? false
+        retroGrid = try container.decodeIfPresent(Bool.self, forKey: .retroGrid) ?? false
         audioMapping = try container.decodeIfPresent(AudioMapping.self, forKey: .audioMapping) ?? AudioMapping()
         parameters = try container.decodeIfPresent(VisualParameters.self, forKey: .parameters) ?? VisualParameters()
         lockedFields = try container.decodeIfPresent(Set<PresetField>.self, forKey: .lockedFields) ?? []
@@ -614,6 +698,8 @@ public struct RenderConfiguration: Equatable, Sendable {
     public let colorTable: ColorTable
     public let palette: Palette
     public let paletteModulation: Bool
+    public let overwriteSeeding: Bool
+    public let retroGrid: Bool
     public let parameters: VisualParameters
     public let audioMapping: AudioMapping
     public let paletteStops: [RGBAStop]
@@ -627,6 +713,8 @@ public struct RenderConfiguration: Equatable, Sendable {
         colorTable = preset.colorTable
         palette = preset.palette
         paletteModulation = preset.paletteModulation
+        overwriteSeeding = preset.overwriteSeeding
+        retroGrid = preset.retroGrid
         parameters = preset.parameters.clamped()
         audioMapping = preset.audioMapping.clamped()
         paletteStops = PaletteLibrary.stops(preset.palette)
@@ -646,6 +734,10 @@ public extension VisualPreset {
     private static let builtInWarpTunnelID = UUID(uuidString: "11111111-1111-4111-8111-111111111105")!
     private static let builtInZippyPlasmaID = UUID(uuidString: "11111111-1111-4111-8111-111111111106")!
     private static let builtInSkylineLightningID = UUID(uuidString: "11111111-1111-4111-8111-111111111107")!
+    private static let builtInBlueFireID = UUID(uuidString: "11111111-1111-4111-8111-111111111108")!
+    private static let builtInMetallicLightningID = UUID(uuidString: "11111111-1111-4111-8111-111111111109")!
+    private static let builtInSolarFlareID = UUID(uuidString: "11111111-1111-4111-8111-111111111110")!
+    private static let builtInOilShimmerID = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
 
     static let builtIns: [VisualPreset] = [
         VisualPreset(
@@ -731,6 +823,106 @@ public extension VisualPreset {
             palette: .ocean,
             paletteModulation: false,
             parameters: VisualParameters(intensity: 0.86, warp: 0.40, rotation: 0.5, diffusion: 0.40, decay: 0.86, symmetry: 0.0)
+        ),
+        VisualPreset(
+            id: builtInBlueFireID,
+            name: "Blue Fire",
+            waveEffect: .filledRibbon,
+            feedbackEffect: .flameUp,
+            translationMap: .none,
+            displayTransform: .kaleidoscope,
+            colorTable: .identity,
+            palette: .blueFire,
+            paletteModulation: false,
+            overwriteSeeding: true,
+            retroGrid: false,
+            parameters: VisualParameters(
+                intensity: 0.92,
+                warp: 0.45,
+                rotation: 0.5,
+                diffusion: 0.36,
+                decay: 0.91,
+                symmetry: 0.0,
+                centerX: 0.5,
+                centerY: 0.5,
+                audioInfluence: 1.0,
+                speed: 0.46
+            )
+        ),
+        VisualPreset(
+            id: builtInMetallicLightningID,
+            name: "Metallic Lightning",
+            waveEffect: .lightning,
+            feedbackEffect: .chromeCell,
+            translationMap: .zoomOut,
+            displayTransform: .kaleidoscope,
+            colorTable: .harmonicPulse,
+            palette: .metallic,
+            paletteModulation: false,
+            overwriteSeeding: true,
+            retroGrid: true,
+            parameters: VisualParameters(
+                intensity: 0.90,
+                warp: 0.42,
+                rotation: 0.5,
+                diffusion: 0.12,
+                decay: 0.92,
+                symmetry: 0.0,
+                centerX: 0.5,
+                centerY: 0.5,
+                audioInfluence: 1.0,
+                speed: 0.48
+            )
+        ),
+        VisualPreset(
+            id: builtInSolarFlareID,
+            name: "Solar Flare",
+            waveEffect: .spikes,
+            feedbackEffect: .solarFlame,
+            translationMap: .none,
+            displayTransform: .upwards,
+            colorTable: .inverse,
+            palette: .solar,
+            paletteModulation: false,
+            overwriteSeeding: true,
+            retroGrid: false,
+            parameters: VisualParameters(
+                intensity: 0.92,
+                warp: 0.52,
+                rotation: 0.5,
+                diffusion: 0.34,
+                decay: 0.92,
+                symmetry: 0.0,
+                centerX: 0.5,
+                centerY: 0.70,
+                audioInfluence: 1.0,
+                speed: 0.44
+            )
+        ),
+        VisualPreset(
+            id: builtInOilShimmerID,
+            name: "Oil Shimmer",
+            waveEffect: .spikes,
+            feedbackEffect: .oilShimmer,
+            translationMap: .none,
+            displayTransform: .upwards,
+            colorTable: .harmonicPulse,
+            palette: .oilSlick,
+            paletteModulation: false,
+            overwriteSeeding: true,
+            retroGrid: true,
+            parameters: VisualParameters(
+                intensity: 0.92,
+                warp: 0.55,
+                rotation: 0.5,
+                diffusion: 0.42,
+                decay: 0.93,
+                symmetry: 0.0,
+                centerX: 0.5,
+                centerY: 0.92,
+                audioInfluence: 1.0,
+                speed: 0.42
+            )
         )
     ]
 

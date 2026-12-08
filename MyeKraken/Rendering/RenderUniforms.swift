@@ -18,6 +18,13 @@ extension RenderUniforms {
         let influence = Self.bounded(parameters.audioInfluence)
         let speedMultiplier = parameters.speedMultiplier
         let resolvedSimTime = simTime ?? (Float(frame) * speedMultiplier)
+        var flags: UInt32 = 0
+        if configuration.overwriteSeeding {
+            flags |= UInt32(SHADER_FLAG_OVERWRITE_SEED)
+        }
+        if configuration.retroGrid {
+            flags |= UInt32(SHADER_FLAG_RETRO_GRID)
+        }
         self.init(
             frame: frame,
             waveformSequence: waveformSequence,
@@ -30,7 +37,7 @@ extension RenderUniforms {
             tableID: configuration.colorTable.shaderID,
             paletteID: configuration.palette.shaderID,
             paletteModulation: configuration.paletteModulation ? 1 : 0,
-            reserved0: 0,
+            renderFlags: flags,
             intensity: parameters.intensity,
             warp: parameters.warp,
             rotation: parameters.rotation,

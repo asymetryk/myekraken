@@ -3,8 +3,13 @@
 using namespace metal;
 
 constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+constexpr sampler nearestSampler(coord::normalized, filter::nearest, address::clamp_to_edge);
 constant float2 kVirtualGrid = float2(320.0f, 200.0f);
 constant float kTwoPi = 6.2831853f;
+
+static inline float sampleField(texture2d<float, access::sample> tex, float2 uv, bool retro) {
+    return retro ? tex.sample(nearestSampler, uv).r : tex.sample(linearSampler, uv).r;
+}
 
 static inline float sampleWave(device const ShaderWaveformBuffer &waveform, uint channel, float x) {
     float scaled = clamp(x, 0.0f, 1.0f) * float(SHADER_WAVEFORM_SAMPLES - 1);
@@ -43,8 +48,9 @@ kernel void translateKernel(
     if (p.x >= width || p.y >= height) return;
 
     float2 uv = (float2(p) + 0.5f) / float2(width, height);
+    bool retro = (u.renderFlags & SHADER_FLAG_RETRO_GRID) != 0u;
     if (u.translationID == 0u) {
-        float direct = previous.sample(linearSampler, uv).r;
+        float direct = sampleField(previous, uv, retro);
         output.write(float4(direct, 0.0f, 0.0f, 1.0f), p);
         return;
     }
@@ -102,7 +108,7 @@ kernel void translateKernel(
             break;
     }
 
-    float sampled = previous.sample(linearSampler, clamp(srcUV, float2(0.001f), float2(0.999f))).r;
+    float sampled = sampleField(previous, clamp(srcUV, float2(0.001f), float2(0.999f)), retro);
     output.write(float4(sampled, 0.0f, 0.0f, 1.0f), p);
 }
 
@@ -118,6 +124,7 @@ kernel void feedbackKernel(
 
     float2 uv = (float2(p) + 0.5f) / float2(width, height);
     float2 texel = 1.0f / kVirtualGrid;
+    bool retro = (u.renderFlags & SHADER_FLAG_RETRO_GRID) != 0u;
     float speed = clamp(u.speed, 0.05f, 2.5f);
     float baseDecay = mix(0.80f, 0.992f, u.decay);
     float decay = pow(baseDecay, speed);
@@ -129,12 +136,12 @@ kernel void feedbackKernel(
     switch (u.feedbackID) {
         case 1u: { // flameUp
             float2 src = uv + float2(0.0f, texel.y * flowScale);
-            float c = previous.sample(linearSampler, src).r;
+            float c = sampleField(previous, src, retro);
             float n = (
-                previous.sample(linearSampler, src + float2(texel.x, 0.0f)).r +
-                previous.sample(linearSampler, src - float2(texel.x, 0.0f)).r +
-                previous.sample(linearSampler, src + float2(0.0f, texel.y * 1.5f)).r +
-                previous.sample(linearSampler, src - float2(0.0f, texel.y * 0.5f)).r
+                sampleField(previous, src + float2(texel.x, 0.0f), retro) +
+                sampleField(previous, src - float2(texel.x, 0.0f), retro) +
+                sampleField(previous, src + float2(0.0f, texel.y * 1.5f), retro) +
+                sampleField(previous, src - float2(0.0f, texel.y * 0.5f), retro)
             ) * 0.25f;
             value = mix(c, n, max(0.30f * min(1.0f, speed), diffusionMix)) * decay;
             break;
@@ -144,23 +151,23 @@ kernel void feedbackKernel(
             float2 dir = float2(cos(angle), sin(angle));
             float2 src = uv - dir * texel * flowScale * 1.25f;
             float2 perp = float2(-dir.y, dir.x) * texel;
-            float c = previous.sample(linearSampler, src).r;
+            float c = sampleField(previous, src, retro);
             float streak = (
-                previous.sample(linearSampler, src - dir * texel).r +
-                previous.sample(linearSampler, src + dir * texel * 0.5f).r +
-                previous.sample(linearSampler, src + perp).r +
-                previous.sample(linearSampler, src - perp).r
+                sampleField(previous, src - dir * texel, retro) +
+                sampleField(previous, src + dir * texel * 0.5f, retro) +
+                sampleField(previous, src + perp, retro) +
+                sampleField(previous, src - perp, retro)
             ) * 0.25f;
             value = mix(c, streak, max(0.32f * min(1.0f, speed), diffusionMix)) * decay;
             break;
         }
         case 3u: { // water
             float shimmer = sin(uv.x * 24.0f + u.simTime * 0.06f) * texel.y * (0.8f + u.warp * 1.6f) * speed;
-            float up = previous.sample(linearSampler, uv + float2(0.0f, texel.y * 1.2f * speed + shimmer)).r;
-            float down = previous.sample(linearSampler, uv - float2(0.0f, texel.y * 1.2f * speed - shimmer)).r;
-            float left = previous.sample(linearSampler, uv - float2(texel.x, 0.0f)).r;
-            float right = previous.sample(linearSampler, uv + float2(texel.x, 0.0f)).r;
-            float center = previous.sample(linearSampler, uv).r;
+            float up = sampleField(previous, uv + float2(0.0f, texel.y * 1.2f * speed + shimmer), retro);
+            float down = sampleField(previous, uv - float2(0.0f, texel.y * 1.2f * speed - shimmer), retro);
+            float left = sampleField(previous, uv - float2(texel.x, 0.0f), retro);
+            float right = sampleField(previous, uv + float2(texel.x, 0.0f), retro);
+            float center = sampleField(previous, uv, retro);
             float dualVertical = (up + down) * 0.42f + (left + right) * 0.08f;
             value = mix(center, dualVertical, max(0.45f * min(1.0f, speed), diffusionMix)) * decay;
             break;
@@ -168,22 +175,22 @@ kernel void feedbackKernel(
         case 4u: { // skyline
             float2 src = uv - float2(0.0f, texel.y * 0.45f * flowScale);
             float lateral = (
-                previous.sample(linearSampler, src - float2(texel.x * 2.0f, 0.0f)).r +
-                previous.sample(linearSampler, src - float2(texel.x, 0.0f)).r +
-                previous.sample(linearSampler, src + float2(texel.x, 0.0f)).r +
-                previous.sample(linearSampler, src + float2(texel.x * 2.0f, 0.0f)).r
+                sampleField(previous, src - float2(texel.x * 2.0f, 0.0f), retro) +
+                sampleField(previous, src - float2(texel.x, 0.0f), retro) +
+                sampleField(previous, src + float2(texel.x, 0.0f), retro) +
+                sampleField(previous, src + float2(texel.x * 2.0f, 0.0f), retro)
             ) * 0.25f;
-            float center = previous.sample(linearSampler, src).r;
+            float center = sampleField(previous, src, retro);
             float verticalProfile = pow(mix(0.92f, 1.0f, uv.y), speed);
             value = mix(center, lateral, max(0.50f * min(1.0f, speed), diffusionMix)) * decay * verticalProfile;
             break;
         }
         case 5u: { // weird
             float spread = (1.0f + u.warp * 1.8f) * max(0.35f, speed);
-            float a = previous.sample(linearSampler, uv + float2(texel.x * spread, 0.0f)).r;
-            float b = previous.sample(linearSampler, uv - float2(texel.x * spread, 0.0f)).r;
-            float c = previous.sample(linearSampler, uv + float2(0.0f, texel.y * spread)).r;
-            float d = previous.sample(linearSampler, uv - float2(0.0f, texel.y * spread)).r;
+            float a = sampleField(previous, uv + float2(texel.x * spread, 0.0f), retro);
+            float b = sampleField(previous, uv - float2(texel.x * spread, 0.0f), retro);
+            float c = sampleField(previous, uv + float2(0.0f, texel.y * spread), retro);
+            float d = sampleField(previous, uv - float2(0.0f, texel.y * spread), retro);
             uint qa = uint(clamp(a, 0.0f, 1.0f) * 255.0f);
             uint qb = uint(clamp(b, 0.0f, 1.0f) * 255.0f);
             uint qc = uint(clamp(c, 0.0f, 1.0f) * 255.0f);
@@ -196,15 +203,74 @@ kernel void feedbackKernel(
         case 6u: { // rippleShear
             float rowBand = sin(uv.y * 54.0f + u.simTime * 0.12f);
             float shearX = rowBand * texel.x * (1.2f + u.warp * 3.0f) * speed;
-            float s1 = previous.sample(linearSampler, uv + float2(shearX, texel.y * 0.35f * speed)).r;
-            float s2 = previous.sample(linearSampler, uv - float2(shearX * 0.5f, texel.y * 0.35f * speed)).r;
+            float s1 = sampleField(previous, uv + float2(shearX, texel.y * 0.35f * speed), retro);
+            float s2 = sampleField(previous, uv - float2(shearX * 0.5f, texel.y * 0.35f * speed), retro);
             value = (s1 + s2) * 0.5f * decay;
             break;
         }
-        default: { // fade (7)
-            float center = previous.sample(linearSampler, uv).r;
+        case 7u: { // fade
+            float center = sampleField(previous, uv, retro);
             float fadeDecay = pow(mix(0.70f, 0.96f, u.decay), speed);
             value = center * fadeDecay;
+            break;
+        }
+        case 8u: { // solarFlame: organic curling upward plumes + uneven cooling
+            float sway = sin(uv.y * 9.0f - u.simTime * 0.055f + sin(uv.x * 6.5f + u.simTime * 0.025f) * 1.4f)
+                + 0.45f * sin(uv.x * 15.0f + uv.y * 5.0f - u.simTime * 0.045f);
+            float columnLift = 0.72f + 0.62f * (0.5f + 0.5f * sin(uv.x * 10.5f - u.simTime * 0.03f + cos(uv.y * 4.0f)));
+            float2 drift = float2(
+                sway * texel.x * (0.85f + u.warp * 1.75f) * speed,
+                texel.y * flowScale * 1.30f * columnLift
+            );
+            float2 src = uv + drift;
+            float c = sampleField(previous, src, retro);
+            float n = (
+                sampleField(previous, src + float2(texel.x * 1.15f, texel.y * 0.5f), retro) +
+                sampleField(previous, src - float2(texel.x * 1.15f, -texel.y * 0.5f), retro) +
+                sampleField(previous, src + float2(0.0f, texel.y * 1.6f), retro) +
+                sampleField(previous, src - float2(0.0f, texel.y * 0.4f), retro)
+            ) * 0.25f;
+            float coolWave = 0.5f + 0.5f * cos(uv.x * 29.0f + uv.y * 19.0f - u.simTime * 0.09f);
+            float cooled = mix(c, n, max(0.34f * min(1.0f, speed), diffusionMix)) * decay - 0.008f * coolWave * speed;
+            value = max(0.0f, cooled);
+            break;
+        }
+        case 9u: { // oilShimmer: upward-rising horizontal smear / heat-haze terraces
+            float rowIndex = floor(uv.y * kVirtualGrid.y);
+            float rowJitter = fract(sin(rowIndex * 12.9898f + floor(u.simTime * 0.45f) * 4.1414f) * 43758.5453f) - 0.5f;
+            float terraceWave = sin(uv.y * 38.0f + u.simTime * 0.11f) * 1.25f + rowJitter * 1.9f;
+            float2 src = uv + float2(
+                terraceWave * texel.x * (0.75f + u.warp * 2.1f) * speed,
+                texel.y * flowScale * 0.92f
+            );
+            float c = sampleField(previous, src, retro);
+            float smear = (
+                sampleField(previous, src - float2(texel.x * 2.4f, 0.0f), retro) +
+                sampleField(previous, src - float2(texel.x * 1.1f, 0.0f), retro) +
+                sampleField(previous, src + float2(texel.x * 1.1f, 0.0f), retro) +
+                sampleField(previous, src + float2(texel.x * 2.4f, 0.0f), retro)
+            ) * 0.25f;
+            float blended = mix(c, smear, max(0.58f * min(1.0f, speed), diffusionMix)) * decay;
+            value = max(0.0f, blended - 0.0055f * speed);
+            break;
+        }
+        default: { // chromeCell (10): crisp non-diffusive cellular bevel extrusion + chromatic junction speckles
+            float spread = (1.0f + u.warp * 1.15f) * max(0.45f, speed);
+            float center = previous.sample(nearestSampler, uv).r;
+            float nL = previous.sample(nearestSampler, uv - float2(texel.x * spread, 0.0f)).r;
+            float nR = previous.sample(nearestSampler, uv + float2(texel.x * spread, 0.0f)).r;
+            float nU = previous.sample(nearestSampler, uv - float2(0.0f, texel.y * spread)).r;
+            float nD = previous.sample(nearestSampler, uv + float2(0.0f, texel.y * spread)).r;
+            float edgeMax = max(max(nL, nR), max(nU, nD));
+            float edgeMin = min(min(nL, nR), min(nU, nD));
+            float contrast = edgeMax - edgeMin;
+            uint qC = uint(clamp(center, 0.0f, 1.0f) * 255.0f);
+            uint qX = uint(clamp(edgeMax, 0.0f, 1.0f) * 255.0f);
+            uint qM = uint(clamp(edgeMin, 0.0f, 1.0f) * 255.0f);
+            float speckle = float(((qC ^ qX) | (qM & 0x3Fu)) & 255u) / 255.0f;
+            float sculpted = mix(max(center * 0.92f, edgeMax * 0.96f), speckle, step(0.18f, contrast) * 0.42f);
+            float nextVal = sculpted * decay - 0.012f * speed;
+            value = nextVal < 0.022f ? 0.0f : nextVal;
             break;
         }
     }
@@ -474,6 +540,21 @@ kernel void waveKernel(
             sampleIntensity = clamp(bestBright + u.flux * 0.20f, 0.0f, 1.0f);
             break;
         }
+        case 12u: { // filledRibbon: solid filled-to-baseline oscilloscope ribbon with bright cyan-hot core
+            float upperAmp = clamp(abs(left) * (0.28f + u.bass * 0.14f) + u.rms * 0.045f, 0.008f, 0.44f);
+            float lowerAmp = clamp(abs(right) * (0.28f + u.bass * 0.14f) + u.rms * 0.045f, 0.008f, 0.44f);
+            float dy = seedUV.y - 0.5f;
+            float limit = dy <= 0.0f ? upperAmp : lowerAmp;
+            float dist = abs(dy);
+            float edgeWidth = ((u.renderFlags & SHADER_FLAG_RETRO_GRID) != 0u) ? 0.006f : 0.014f;
+            float fillMask = smoothstep(limit, max(0.0f, limit - edgeWidth), dist);
+            float coreLine = smoothstep(0.010f * thicknessBoost, 0.002f, dist);
+            float normY = clamp(dist / max(0.015f, limit), 0.0f, 1.0f);
+            coverage = clamp(max(fillMask, coreLine), 0.0f, 1.0f) * smoothstep(0.01f, 0.08f, max(audioEnergy, dynamicFloor));
+            // Core peaks at 1.0 (saturated cyan core in Blue Fire) while ribbon shoulders sit in the white-hot halo band.
+            sampleIntensity = clamp(mix(1.0f, 0.72f, normY) * (0.55f + 0.45f * max(audioEnergy, dynamicFloor)) + coreLine * 0.25f, 0.0f, 1.0f);
+            break;
+        }
         default: {
             coverage = smoothstep(0.020f, 0.0f, abs(seedUV.y - (0.5f + left * 0.38f)));
             sampleIntensity = amplitude;
@@ -492,7 +573,15 @@ kernel void waveKernel(
 
     float retained = input.read(p).r;
     float gain = 0.35f + u.intensity * 1.15f;
-    float value = clamp(max(retained, (seed + baseline) * gain), 0.0f, 1.0f);
+    bool overwrite = (u.renderFlags & SHADER_FLAG_OVERWRITE_SEED) != 0u;
+    float value;
+    if (overwrite) {
+        float target = clamp(tableMapped * gain, 0.0f, 1.0f);
+        float carved = mix(retained, target, clamp(coverage, 0.0f, 1.0f));
+        value = clamp(max(carved, baseline * gain), 0.0f, 1.0f);
+    } else {
+        value = clamp(max(retained, (seed + baseline) * gain), 0.0f, 1.0f);
+    }
     output.write(float4(value, 0.0f, 0.0f, 1.0f), p);
 }
 
@@ -525,8 +614,8 @@ kernel void presentKernel(
         case 4u: // horizontalSplitIn
             q = float2(0.5f - abs(d.x), uv.y);
             break;
-        case 5u: // kaleidoscope (4-way mirror around center)
-            q = float2(0.5f + abs(d.x), 0.5f + abs(d.y));
+        case 5u: // kaleidoscope (4-way mirror around center, mirroring upper active flame quadrant)
+            q = float2(0.5f + abs(d.x), 0.5f - abs(d.y));
             break;
         case 6u: // rotate90Mirror
             q = float2(0.5f + d.y, 0.5f + abs(d.x));
@@ -534,18 +623,22 @@ kernel void presentKernel(
         case 7u: // rotate90MirrorReversed
             q = float2(0.5f - d.y, 0.5f - abs(d.x));
             break;
-        case 8u: { // kaleidoscope90 (8-fold radial kaleidoscope around center)
+        case 8u: { // kaleidoscope90 (8-fold radial kaleidoscope around center, upper-right octant)
             float2 ad = abs(d);
             float2 folded = ad.x > ad.y ? float2(ad.x, ad.y) : float2(ad.y, ad.x);
-            q = 0.5f + folded;
+            q = float2(0.5f + folded.x, 0.5f - folded.y);
             break;
         }
+        case 9u: // verticalSplitOut (asymmetric waveform width, upward flames mirrored up & down)
+            q = float2(uv.x, 0.5f - abs(d.y));
+            break;
         default:
             q = uv;
             break;
     }
 
-    float intensity = clamp(input.sample(linearSampler, clamp(q, float2(0.0f), float2(1.0f))).r, 0.0f, 1.0f);
+    bool retro = (u.renderFlags & SHADER_FLAG_RETRO_GRID) != 0u;
+    float intensity = clamp(sampleField(input, clamp(q, float2(0.0f), float2(1.0f)), retro), 0.0f, 1.0f);
     uint paletteIndex = min(255u, uint(round(intensity * 255.0f)));
 
     // Audio-reactive palette modulation (CR-FFT-01): preserves index 0 as pure black.
