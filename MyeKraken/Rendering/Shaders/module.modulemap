@@ -1,0 +1,4 @@
+module ShaderTypes {
+    header "ShaderTypes.h"
+    export *
+}

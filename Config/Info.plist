@@ -4,10 +4,14 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>MyeKraken</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>MyEkraken uses microphone audio to drive its visual effects.</string>
+	<string>MyeKraken uses microphone audio to drive its visual effects.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>MyeKraken uses system audio capture to drive its visual effects.</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>MyEkraken uses screen and system audio capture to drive its visual effects.</string>
+	<string>MyeKraken uses screen and system audio capture to drive its visual effects.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +19,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>MyeKraken</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

@@ -1,4 +1,4 @@
-name: MyEkraken
+name: MyeKraken
 options:
   bundleIdPrefix: com.myekraken
   deploymentTarget:
@@ -11,7 +11,10 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     MACOSX_DEPLOYMENT_TARGET: 15.0
     CODE_SIGN_STYLE: Automatic
-    PRODUCT_BUNDLE_IDENTIFIER: com.myekraken.MyEkraken
+    PRODUCT_BUNDLE_IDENTIFIER: com.myekraken.MyeKraken
+    HEADER_SEARCH_PATHS: $(inherited) $(SRCROOT)/MyeKraken/Rendering/Shaders
+    MTL_HEADER_SEARCH_PATHS: $(inherited) $(SRCROOT)/MyeKraken/Rendering/Shaders
+    SWIFT_INCLUDE_PATHS: $(inherited) $(SRCROOT)/MyeKraken/Rendering/Shaders
   configs:
     Debug:
       SWIFT_OPTIMIZATION_LEVEL: "-Onone"
@@ -19,39 +22,43 @@ settings:
       SWIFT_OPTIMIZATION_LEVEL: "-O"
       ENABLE_HARDENED_RUNTIME: YES
 targets:
-  MyEkraken:
+  MyeKraken:
     type: application
     platform: macOS
     sources:
-      - path: MyEkraken
+      - path: MyeKraken
+        excludes:
+          - Rendering/Shaders/module.modulemap
     entitlements:
-      path: Config/MyEkraken.entitlements
+      path: Config/MyeKraken.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
     settings:
       base:
-        PRODUCT_NAME: MyEkraken
+        PRODUCT_NAME: MyeKraken
         INFOPLIST_FILE: Config/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Config/MyEkraken.entitlements
+        CODE_SIGN_ENTITLEMENTS: Config/MyeKraken.entitlements
     scheme:
       testTargets:
-        - MyEkrakenTests
+        - MyeKrakenTests
       gatherCoverageData: false
-  MyEkrakenTests:
+  MyeKrakenTests:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - path: MyEkrakenTests
+      - path: MyeKrakenTests
     dependencies:
-      - target: MyEkraken
+      - target: MyeKraken
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.myekraken.MyEkrakenTests
+        PRODUCT_BUNDLE_IDENTIFIER: com.myekraken.MyeKrakenTests
         GENERATE_INFOPLIST_FILE: YES
 schemes:
-  MyEkraken:
+  MyeKraken:
     build:
       targets:
-        MyEkraken: all
-        MyEkrakenTests: [test]
+        MyeKraken: all
+        MyeKrakenTests: [test]
     test:
       targets:
-        - MyEkrakenTests
+        - MyeKrakenTests

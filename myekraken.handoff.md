@@ -1,286 +1,81 @@
-# MyEkraken Handoff
-
-## User result
-
-Application launches and audio pipeline appears functional, but visual output is unsatisfactory:
-
-- Expected visual effects are not visible.
-- Preset changes do not produce meaningful visual differences.
-- Wave, feedback, display-transform, color-table, and palette selections are mostly cosmetic or ineffective.
-- Existing tests pass, but tests validate finite GPU output and basic energy changes—not recognizable visual behavior.
-
-## Work completed
-
-### Audio pipeline
-
-Implemented:
-
-- `AudioRingBuffer`: fixed-capacity SPSC ring, mono/stereo writes, drop and discontinuity tracking.
-- `RealtimeSampleSink`.
-- `RealtimeAudioHub`: analysis ring and stereo waveform snapshots.
-- CoreAudio input source.
-- ScreenCaptureKit system-audio source.
-- File source integration.
-- Audio source coordinator and lifecycle handling.
-- Analyzer metrics and discontinuity propagation.
-
-Relevant files:
-
-- `MyEkraken/Audio/AudioRingBuffer.swift`
-- `MyEkraken/Audio/RealtimeSampleSink.swift`
-- `MyEkraken/Audio/RealtimeAudioHub.swift`
-- `MyEkraken/Audio/CoreAudioInputSource.swift`
-- `MyEkraken/Audio/ScreenCaptureAudioSource.swift`
-- `MyEkraken/Audio/AudioCoordinator.swift`
-- `MyEkraken/Analysis/AudioAnalyzer.swift`
-
-### Preset model
-
-Added:
-
-- `WaveEffect`
-- `FeedbackEffect`
-- `DisplayTransform`
-- `ColorTable`
-- `Palette`
-- `AudioMapping`
-- `VisualParameters`
-- Preset schema versioning and migration maps.
-- Validation and clamping.
-- Built-in presets.
-- Palette stop generation.
-- Inspector pickers.
-
-Relevant files:
-
-- `MyEkraken/Presets/VisualPreset.swift`
-- `MyEkraken/App/ContentView.swift`
-- `MyEkraken/App/MyEkrakenApp.swift`
-
-Important: registry values exist, but shader implementation does not implement most registry values.
-
-### Metal renderer
-
-Added:
-
-- Double-buffered private textures.
-- Compute pipelines:
-  - `feedbackKernel`
-  - `waveKernel`
-  - `presentKernel`
-  - `clearKernel`
-- Renderer metrics.
-- Audio feature uniforms.
-- Offscreen Metal tests.
-- Basic frame loop and drawable presentation.
-
-Relevant files:
-
-- `MyEkraken/Rendering/MetalRenderer.swift`
-- `MyEkraken/Rendering/MetalVisualizerView.swift`
-- `MyEkraken/Rendering/RenderUniforms.swift`
-- `MyEkraken/Rendering/IntensityTableLibrary.swift`
-- `MyEkraken/Rendering/Shaders/Visualizer.metal`
-
-### Controls and lifecycle
-
-Added:
-
-- Source picker.
-- Preset picker.
-- Wave picker.
-- Feedback picker.
-- Palette picker.
-- Diagnostics display.
-- Resume/stop flow.
-- Inspector toggle.
-- Automatic selection controller.
-- Preset persistence scaffolding.
-
-## Verification completed
-
-Previously run successfully:
-
-```text
-xcodegen generate
-make test
-```
-
-Final tests passed, including:
-
-- Core preset validation.
-- Registry coverage.
-- Audio ring behavior.
-- Analyzer discontinuity handling.
-- Audio render mapping.
-- Realtime audio hub behavior.
-- Automatic selection controller.
-- Metal pipeline availability.
-- Offscreen feedback finite-value test.
-- Renderer 120-frame finite-value test.
-
-These tests do **not** establish visual correctness. They establish compilation, finite GPU values, basic energy response, and data-path behavior.
-
-## Root cause: renderer is incomplete
-
-`Visualizer.metal` implements only wave IDs 25–27. Most preset selections cannot change output.
-
-- `feedbackID` is ignored.
-- `displayID` is ignored.
-- `tableID` is ignored.
-- Most palette IDs collapse to the same fallback.
-- `paletteStops` are generated but never uploaded to Metal.
-- Waveform samples are stored but never uploaded to Metal.
-- Most registered wave effects fall through to one generic pulse.
-
-The renderer infrastructure is present, but visual effect implementation is incomplete. Preset registries currently overstate shader coverage.
-
-## Primary renderer defects
-
-### 1. Uniform ABI mismatch
-
-`feedbackKernel` declares:
-
-```metal
-constant FeatureUniforms& u
-```
-
-But `MetalRenderer.draw` sends `RenderUniforms` through a generic encoder:
-
-```swift
-var u = RenderUniforms(...)
-encode(commandBuffer, pipeline: feedbackPipeline, ..., uniforms: &u)
-```
-
-`feedbackKernel` interprets unrelated `RenderUniforms` fields as `seed`, `warp`, `diffusion`, `decay`, and `audioLevel`.
-
-Fix by using one shared Metal-compatible uniform struct for all kernels, or separate typed encode functions with matching structs.
-
-### 2. Wave kernel reads and writes same texture
-
-Current sequence:
-
-```swift
-encode(feedback, input: textures[index], output: textures[index ^ 1])
-encode(wave, input: textures[index ^ 1], output: textures[index ^ 1])
-```
-
-`waveKernel` receives identical input and output textures. Reading and writing the same texture in one compute pass is undefined/non-portable and can destroy or suppress output.
-
-Fix with a third intermediate texture, or combine feedback and wave processing into one kernel. With two textures, use a safe pass structure that never aliases input and output.
-
-### 3. Feedback effect selection ignored
-
-`feedbackID` is uploaded but `feedbackKernel` does not branch on it. All feedback selections currently behave identically.
-
-### 4. Display transform selection ignored
-
-`displayID` is uploaded but `presentKernel` never uses it. These cases have no visual implementation:
-
-- `upwards`
-- `downwards`
-- `horizontalSplitOut`
-- `horizontalSplitIn`
-- `kaleidoscope`
-- `rotate90Mirror`
-- `rotate90MirrorReversed`
-- `kaleidoscope90`
-
-### 5. Color table selection ignored
-
-`tableID` is uploaded but `presentKernel` never uses it. All color-table selections behave identically.
-
-### 6. Palette selection mostly ignored
-
-`presentKernel` only distinguishes palette IDs 1 and 2. IDs 3–8 use the same default mapping. Generated `paletteStops` are never uploaded.
-
-### 7. Most wave effects are unimplemented
-
-`waveKernel` has special branches only for IDs 25–27:
-
-- `lineageSpiral`
-- `lineagePyro`
-- `lineageWarp`
-
-All other wave values use the same generic pulse behavior. Names such as `dotHS`, `lineVW`, `lightning1`, `fireFlies`, and `lissa` do not currently represent their intended effects.
-
-### 8. Waveform data is not used by shaders
-
-`waveformSequence` is passed in `RenderUniforms`, but actual left/right waveform samples are not uploaded. The renderer cannot draw an actual waveform from `StereoWaveformSnapshotStore`.
-
-### 9. Render parameters are mostly unused
-
-These fields exist but are not meaningfully applied:
-
-- `intensity`
-- `warp`
-- `rotation`
-- `diffusion`
-- `decay`
-- `symmetry`
-- `bass`
-- `mid`
-- `treble`
-- `flux`
-- `transient`
-
-### 10. Pipeline failures are hidden
-
-Renderer setup catches all errors and silently clears textures. This can leave a blank surface with no useful error state. Store renderer errors in metrics/state and expose them in diagnostics.
-
-## Recommended next-session plan
-
-### Phase 1: Correct renderer contracts
-
-1. Define one shared Swift/Metal-compatible `RenderUniforms` layout.
-2. Pass matching uniform types to every kernel.
-3. Use separate typed encoders where layouts differ.
-4. Remove same-texture read/write aliasing.
-5. Add renderer error reporting.
-
-### Phase 2: Make one visible effect work
-
-Implement one unmistakable audio-reactive effect first:
-
-- Radial waveform or spiral.
-- RMS, bass, transient, and waveform sample input.
-- Bright palette.
-- Visible output for silence, constant tone, and changing audio.
-
-Do not expand the registry until this path is visibly working.
-
-### Phase 3: Implement effect registries
-
-Implement shader branches for every retained:
-
-- `WaveEffect`
-- `FeedbackEffect`
-- `DisplayTransform`
-- `ColorTable`
-- `Palette`
-
-Alternatively reduce registries to effects that are genuinely implemented. Do not retain names that silently map to generic fallback behavior.
-
-### Phase 4: Upload actual palette and waveform data
-
-- Create Metal buffer for palette stops.
-- Create Metal buffer for left/right waveform samples.
-- Bind buffers to kernels.
-- Draw waveform geometry or use waveform samples for texture coordinates.
-- Make palette selection use uploaded stops.
-
-### Phase 5: Add visual acceptance checks
-
-Use deterministic 64×64 textures and uniforms to verify:
-
-- Different wave effects produce materially different pixel distributions.
-- Different palettes produce different RGB channels.
-- Display transforms move or mirror known test patterns.
-- Feedback modes produce distinguishable frame evolution.
-- Nonzero waveform input changes rendered pixels.
-- Silent input still produces a visible baseline pattern.
-- Loud/transient input changes amplitude and/or motion.
-
-## First debugging priority
-
-Fix uniform mismatch and texture aliasing before changing visual formulas. Current shader output cannot be trusted until both contracts are corrected.
+# MyeKraken Handoff
+
+## Current Status
+
+**MyeKraken** is a native macOS 15+ (Swift 6, `SWIFT_STRICT_CONCURRENCY: complete`, SwiftUI, Core Audio, ScreenCaptureKit, Accelerate/vDSP, Metal) Cthugha-inspired real-time audio visualizer built cleanly from behavioral contracts (`cthugha-clean-room-review.md` and `myekraken-conceptualization.md`).
+
+All five implementation phases are complete and verified via `xcodegen generate && make build && make test`.
+
+---
+
+## Architecture Overview
+
+### 1. Real-Time Audio Pipeline (`MyeKraken/Audio/`, `MyeKraken/Analysis/`)
+- **Sources:**
+  - `CoreAudioInputSource`: Physical microphones / line inputs / aggregate devices via `AVAudioEngine` (`outputFormat(forBus: 0)` tap), `OSAllocatedUnfairLock`-synchronized lifecycle, disconnect detection, and retained `CFString` memory management (`takeRetainedValue()`).
+  - `ScreenCaptureAudioSource`: System audio (per display) and individual running application audio via `ScreenCaptureKit`, synchronized callback state, `mDataByteSize` bounds checking, and chunked writes for callbacks `> 8192` frames.
+  - `FileAudioSource`: Non-blocking looping playback (`scheduleFile(_:at:completionHandler:)` before `player.play()`) with balanced security-scoped resource access and persistent bookmarks in `BookmarkStore` (`AudioCoordinator.swift`).
+  - `AudioSourceDiscovery`: Discovers input devices, ScreenCaptureKit displays, running applications, and saved audio files.
+- **Lock-Free Transport:**
+  - `AudioRingBuffer`: Single-producer/single-consumer ring enforcing strict single-writer ownership (`writeCounter` producer-only, `readCounter` consumer-only), drop-newest overflow handling, and monotonic atomic `discardFloor` for sample-rate changes and resets.
+  - `RealtimeAudioHub`: Feeds mono downmix into `analysisRing` and stereo 320-sample blocks into `StereoWaveformSnapshotStore`, synchronizing `reset()` with `writeStereo()` via an atomic `resetGeneration`.
+- **Spectral & Onset Analysis (`AudioAnalyzer.swift`):**
+  - 2048-point Hann-windowed vDSP FFT (`hopSize = 1024`) driven by non-deadlocking `Atomic<Bool>` + generation-gated polling on `workerQueue`.
+  - Separate `readBuffer` and `windowedBuffer` plus preallocated `magnitudes` and `bands` arrays eliminate buffer aliasing and per-hop allocations.
+  - Unwindowed RMS/peak via `vDSP_rmsqv` / `vDSP_maxmgv`, positive spectral flux above an 8-hop moving baseline for onset/transient detection, and hop-duration-derived attack/release smoothing.
+
+### 2. Shared Swift/Metal ABI & Rendering Pipeline (`MyeKraken/Rendering/`)
+- **Compiler-Verified C ABI (`MyeKraken/Rendering/Shaders/ShaderTypes.h` + `module.modulemap`):**
+  - `ShaderRenderUniforms`, `ShaderWaveformBuffer` (`float left[320]; float right[320];`), and `ShaderWaveState` are imported directly in Swift (`import ShaderTypes`) and Metal (`#include "ShaderTypes.h"`), eliminating manual layout duplication and Swift pointer UB.
+- **Cthugha-Ordered Compute Pipeline (`MetalRenderer.swift`, `Visualizer.metal`):**
+  - Triple-buffered `inFlight` semaphore (`3`) with 3 rotating GPU buffers (`waveform`, `palette`, `table`, `waveState`) and 3 `.r16Float` private intermediate textures.
+  - Alias-free stage sequence:
+    `retained → [optional translateKernel] → feedbackKernel → waveKernel → presentKernel`
+  - Resolution-independent bilinear sampling (`linearSampler`) scaled to a virtual `320×200` grid.
+  - Canonical 256-entry seed-time intensity tables (`IntensityTableLibrary.swift`) applied inside `waveKernel` so unseeded background stays pure black (`0.0`).
+  - All 8 palettes (`PaletteLibrary`) guarantee pure black `(0, 0, 0, 1)` at index `0` and smooth dark-to-bright ramps with corrected HSV sextant math. Optional audio-reactive palette cycling (`paletteModulation`) shifts indices `1...255` while preserving black index `0`.
+  - CPU-driven `WaveSimulationState` updates persistent walkers, gravity/wall-bouncing fireworks, and expanding rotating rings once per frame.
+
+### 3. Curated Orthogonal Effect Registries (`MyeKraken/Presets/VisualPreset.swift`)
+Schema version **3** with automatic migration from legacy v1 and v2 raw values during `init(from:)` decoding:
+
+| Registry | Count | Curated Cases |
+|---|---:|---|
+| `WaveEffect` | 11 | `waveform`, `dots`, `spikes`, `lissajous`, `scanSweep`, `lightning`, `fireFlies`, `zippy`, `spiral`, `pyro`, `warp` |
+| `FeedbackEffect` | 7 | `flameUp`, `flameSide`, `water`, `skyline`, `weird`, `rippleShear`, `fade` |
+| `TranslationMap` | 7 | `none` (bypass), `swirl`, `zoomOut`, `zoomIn`, `orbit`, `tunnel`, `ripple` |
+| `DisplayTransform` | 8 | `upwards`, `downwards`, `horizontalSplitOut`, `horizontalSplitIn`, `kaleidoscope`, `rotate90Mirror`, `rotate90MirrorReversed`, `kaleidoscope90` |
+| `ColorTable` | 6 | `identity`, `inverse`, `centerPeak`, `centerValley`, `threshold`, `harmonicPulse` |
+| `Palette` | 8 | `fire`, `ice`, `electric`, `psychedelic`, `ember`, `ocean`, `neon`, `monochrome` |
+
+Seven curated built-in presets with deterministic UUIDs (`Classic Fire`, `Orbital Vortex`, `Lissajous Kaleidoscope`, `Pyro Burst`, `Warp Tunnel`, `Zippy Plasma`, `Skyline Lightning`) are protected from deletion in `PresetStore`.
+
+### 4. Product Surface, Diagnostics & Keyboard Controls (`MyeKraken/App/`)
+- **Inspector (`ContentView.swift`, `MyeKrakenApp.swift`):**
+  - Grouped audio source picker (Input Devices, System Audio, Applications, Audio Files), Start/Restart/Stop transport, Refresh, and Audio File importer.
+  - Preset selector, inline name editor (user presets), Save / Duplicate / Delete.
+  - Auto-selection (`AutomaticSelectionController` + `PresetRandomizer`): Auto-Cycle toggle, Lock toggle (unlocking triggers immediate randomization), Randomize button, and per-field lock buttons on every effect and parameter.
+  - Continuous sliders for `intensity`, `warp`, `rotation`, `diffusion`, `decay`, `symmetry`.
+  - Live Diagnostics: source/status, RMS/peak, 32-band `BandSpectrum` mini-visualizer, analyzer latency/rate/drops/discontinuities/backlog, renderer FPS, drawable size, frame count, GPU failures, and `rendererError`.
+- **Shortcuts:**
+  - Global menu: `⌥⌘I` Toggle Inspector, `⌘F` Toggle Full Screen, `⌘R` Randomize Preset.
+  - Focused canvas (`VisualizerMTKView`): `w` wave, `f` feedback, `!` translation, `p` palette, `t` table, `d` display, `s` palette modulation, `L` lock toggle, `Space` randomize.
+- **Entitlements (`Config/MyeKraken.entitlements`):** Includes `com.apple.security.device.audio-input = true` for Hardened Runtime microphone capture.
+
+---
+
+## Verification
+
+Verified via:
+- `xcodegen generate`
+- `make build` (`BUILD SUCCEEDED`, Swift 6 strict concurrency `complete`)
+- `make test` (`31` tests executed, `0` failures):
+  - `MetalAcceptanceTests`: Exhaustive pairwise Metal GPU acceptance checks across all 7 feedbacks, all 11 waves, all 7 translation maps (plus `.none` identity), all 8 centered/symmetric display transforms, all 6 seed-time color tables (preserving black background), all 8 palettes (black index `0`, smooth HSV transitions, `paletteModulation` preserving black), and 120-frame finite stability.
+  - `FocusedTests` & `CoreTests`: Curated registry counts/IDs, shared `ShaderTypes` layout alignment, `AudioAnalyzer` stop/no-deadlock and onset/band/decay tests, `AudioRingBuffer` single-writer wraparound and concurrent stress test, `RealtimeAudioHub` stereo/reset handshake, `AudioCoordinator` source-loss/race tests, `FileAudioSource` non-hanging WAV playback test, `PresetStore` CRUD & built-in protection, and v1/v2 → v3 preset migration decoding.
+
+---
+
+## Known Limitations & Follow-Up Opportunities
+- **Permissions in unsigned Debug runs:** macOS Microphone and Screen & System Audio Recording permissions require signing identity stability across launches; `Scripts/archive.sh` supports signed/notarized Release builds with the audio-input entitlement already configured.
+- **Multi-display selector:** Full-screen toggles the active window's display via `⌘F`; an explicit target-display switcher can be added later if desired.
+- **External assets:** External Fractint `.MAP` palette files and `.TAB` binary maps are intentionally omitted in favor of clean-room procedural palettes and translation shaders.
