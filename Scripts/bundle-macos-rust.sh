@@ -5,7 +5,8 @@ export PATH="/opt/homebrew/bin:${HOME}/.cargo/bin:${PATH}"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="${ROOT_DIR}/build/MyeKraken.app"
-CONTENTS="${APP_DIR}/Contents"
+STAGE_DIR="${ROOT_DIR}/build/.MyeKraken.staging"
+CONTENTS="${STAGE_DIR}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"
 RES_DIR="${CONTENTS}/Resources"
 
@@ -15,7 +16,7 @@ echo "Building myekraken (release)..."
 cargo build --release -p myekraken-app
 
 echo "Assembling ${APP_DIR}..."
-rm -rf "${APP_DIR}"
+rm -rf "${STAGE_DIR}"
 mkdir -p "${MACOS_DIR}" "${RES_DIR}"
 
 cp "${ROOT_DIR}/target/release/myekraken" "${MACOS_DIR}/MyeKraken"
@@ -27,7 +28,7 @@ sed \
   -e 's/\$(PRODUCT_BUNDLE_IDENTIFIER)/com.myekraken.MyeKraken/g' \
   "${ROOT_DIR}/Config/Info.plist" > "${CONTENTS}/Info.plist"
 
-# Inject AppIcon keys and compile Assets.xcassets into AppIcon.icns + Assets.car if Xcode actool is available
+# Inject AppIcon keys and compile Assets.xcassets into AppIcon.icns + Assets.car before moving into .app
 if command -v xcrun >/dev/null 2>&1 && [ -d "${ROOT_DIR}/MyeKraken/Resources/Assets.xcassets" ]; then
   PARTIAL_PLIST="${ROOT_DIR}/build/assetcatalog_partial.plist"
   xcrun actool \
@@ -45,6 +46,10 @@ fi
 /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 15.0" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c "Add :NSHighResolutionCapable bool true" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
 
+# Move completed bundle into place only after Info.plist and AppIcon resources are finalized
+rm -rf "${APP_DIR}"
+mv "${STAGE_DIR}" "${APP_DIR}"
+
 # Sign with stable designated requirement so macOS Microphone + Screen & System Audio TCC grants persist across rebuilds
 codesign \
   --force \
@@ -53,5 +58,12 @@ codesign \
   --entitlements "${ROOT_DIR}/Config/MyeKraken.entitlements" \
   --timestamp=none \
   "${APP_DIR}"
+
+# Refresh LaunchServices metadata so Finder and Dock immediately display AppIcon
+touch "${APP_DIR}"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [ -x "${LSREGISTER}" ]; then
+  "${LSREGISTER}" -f "${APP_DIR}" >/dev/null 2>&1 || true
+fi
 
 echo "Built and signed: ${APP_DIR}"
