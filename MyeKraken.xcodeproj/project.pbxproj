@@ -23,6 +23,7 @@
 		7B44BDF5C2AC200295D4865C /* RenderUniforms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98874F9B69FFC6C65D4A1AAB /* RenderUniforms.swift */; };
 		7F84C5E44A7464C81811B63A /* AudioSourceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A599822D8152A4DA634E0C3 /* AudioSourceDiscovery.swift */; };
 		A31673E2BFD4D8330DAAF4B9 /* PresetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4110E032A7CEA03DDD061B72 /* PresetStore.swift */; };
+		A33CDC09E6049B8CD07DC7D2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AE661743F50BACAD674C91AB /* Assets.xcassets */; };
 		ACA5ADF081406264000D1FE2 /* MetalRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C72979AA383623FE390A763C /* MetalRenderer.swift */; };
 		B5F51924457027C68E293F03 /* AudioCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEA216A6C2727C686EF692CC /* AudioCoordinator.swift */; };
 		CC2515B5666BE22D3FBB0BBD /* AudioRingBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8934E3544ED63F940F98603E /* AudioRingBuffer.swift */; };
@@ -59,6 +60,7 @@
 		91698CA04F3D017AA0E8E998 /* CoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreTests.swift; sourceTree = "<group>"; };
 		98874F9B69FFC6C65D4A1AAB /* RenderUniforms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderUniforms.swift; sourceTree = "<group>"; };
 		AC592FF1517A4E0DB219E6A2 /* RealtimeSampleSink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealtimeSampleSink.swift; sourceTree = "<group>"; };
+		AE661743F50BACAD674C91AB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B3B5E5A3FC37F1B25D32185C /* ScreenCaptureAudioSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCaptureAudioSource.swift; sourceTree = "<group>"; };
 		C1E13742929E4A9D2E3C8D34 /* PresetRandomizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresetRandomizer.swift; sourceTree = "<group>"; };
 		C72979AA383623FE390A763C /* MetalRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalRenderer.swift; sourceTree = "<group>"; };
@@ -155,6 +157,7 @@
 				C8C51CAB4209E41A4DE95B55 /* Control */,
 				F010E8F5FB8363192B0105C6 /* Presets */,
 				A4750B2D16E14EC176F888C2 /* Rendering */,
+				F563BBDD3F526F1EB9E2A434 /* Resources */,
 			);
 			path = MyeKraken;
 			sourceTree = "<group>";
@@ -176,6 +179,14 @@
 				F7DD0CB1B9600207326B67B7 /* VisualPreset.swift */,
 			);
 			path = Presets;
+			sourceTree = "<group>";
+		};
+		F563BBDD3F526F1EB9E2A434 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				AE661743F50BACAD674C91AB /* Assets.xcassets */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		FE8198484BC8C647725F051D /* Shaders */ = {
@@ -213,6 +224,7 @@
 			buildConfigurationList = 3666A86A1ECBE95F1BAB1AE1 /* Build configuration list for PBXNativeTarget "MyeKraken" */;
 			buildPhases = (
 				229C0B4182AB6D93A5F2682A /* Sources */,
+				D035DD0D05AAF15F9B871D92 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -261,6 +273,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		D035DD0D05AAF15F9B871D92 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A33CDC09E6049B8CD07DC7D2 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		229C0B4182AB6D93A5F2682A /* Sources */ = {

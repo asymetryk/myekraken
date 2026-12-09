@@ -38,6 +38,7 @@ targets:
         PRODUCT_NAME: MyeKraken
         INFOPLIST_FILE: Config/Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/MyeKraken.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     scheme:
       testTargets:
         - MyeKrakenTests
