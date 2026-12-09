@@ -230,6 +230,7 @@ void mk_sc_stop(MkScStream *stream);
      - `cargo:rustc-link-lib=framework=CoreMedia`
      - `cargo:rustc-link-lib=framework=CoreAudio`
      - `cargo:rustc-link-lib=framework=Foundation`
+   - Because Cargo scopes `cargo:rustc-link-arg` to the crate whose `build.rs` emits it, the macOS **binary crate** (`crates/myekraken-app/build.rs`) MUST also emit `cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift` so `@rpath/libswift_Concurrency.dylib` resolves at launch.
    - Packaged `.app` MUST include `Config/Info.plist` (`NSMicrophoneUsageDescription`, `NSAudioCaptureUsageDescription`, `NSScreenCaptureUsageDescription`), `com.apple.security.device.audio-input = true` entitlement, and code signing with a stable designated requirement (`designated => identifier "com.myekraken.MyeKraken"`) so macOS TCC permissions persist across rebuilds.
 
 ---
