@@ -1,4 +1,4 @@
-.PHONY: generate build test
+.PHONY: generate clean build test
 XCODEPROJ := MyeKraken.xcodeproj
 SCHEME := MyeKraken
 
@@ -10,6 +10,10 @@ require-xcodegen:
 
 generate: require-xcodegen
 	xcodegen generate
+
+clean: require-xcode
+	@test -d $(XCODEPROJ) || (echo 'Missing $(XCODEPROJ); run make generate' >&2; exit 1)
+	xcodebuild -project $(XCODEPROJ) -scheme $(SCHEME) -configuration Debug -destination 'platform=macOS' clean
 
 build: require-xcode
 	@test -d $(XCODEPROJ) || (echo 'Missing $(XCODEPROJ); run make generate' >&2; exit 1)
