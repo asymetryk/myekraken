@@ -1,0 +1,16 @@
+[package]
+name = "myekraken-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "myekraken"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+myekraken-audio = { path = "../myekraken-audio" }
+myekraken-core = { path = "../myekraken-core" }
+myekraken-render = { path = "../myekraken-render" }
+rfd.workspace = true
+wgpu.workspace = true

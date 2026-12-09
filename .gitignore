@@ -27,6 +27,9 @@ xcuserdata/
 .build/
 .swiftpm/
 
+# Rust build output
+target/
+
 # Test and coverage output
 *.xcresult/
 *.gcda

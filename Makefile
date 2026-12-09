@@ -1,6 +1,11 @@
-.PHONY: generate clean build test
+.PHONY: build test run clean bundle swift-generate swift-clean swift-build swift-test
+
 XCODEPROJ := MyeKraken.xcodeproj
 SCHEME := MyeKraken
+CARGO := $(shell command -v cargo || echo /opt/homebrew/bin/cargo)
+
+require-cargo:
+	@test -x "$(CARGO)" || (echo 'Install Rust via rustup or Homebrew: brew install rust' >&2; exit 1)
 
 require-xcode:
 	@command -v xcodebuild >/dev/null || (echo 'Install Xcode command-line tools: xcode-select --install' >&2; exit 1)
@@ -8,17 +13,45 @@ require-xcode:
 require-xcodegen:
 	@command -v xcodegen >/dev/null || (echo 'Install XcodeGen: brew install xcodegen' >&2; exit 1)
 
-generate: require-xcodegen
+# --- Rust + wgpu + egui cross-platform targets (default on rust-wgpu branch) ---
+
+build: require-cargo
+	@if [ "$$(uname -s)" = "Darwin" ]; then \
+		./Scripts/bundle-macos-rust.sh; \
+	else \
+		"$(CARGO)" build --release -p myekraken-app; \
+	fi
+
+bundle: require-cargo
+	./Scripts/bundle-macos-rust.sh
+
+test: require-cargo
+	"$(CARGO)" test --workspace
+
+run: build
+	@if [ "$$(uname -s)" = "Darwin" ]; then \
+		open build/MyeKraken.app; \
+	else \
+		./target/release/myekraken; \
+	fi
+
+clean: require-cargo
+	"$(CARGO)" clean
+	rm -rf build/MyeKraken.app
+
+# --- Legacy native Swift/Metal macOS targets ---
+
+swift-generate: require-xcodegen
 	xcodegen generate
 
-clean: require-xcode
-	@test -d $(XCODEPROJ) || (echo 'Missing $(XCODEPROJ); run make generate' >&2; exit 1)
+swift-clean: require-xcode
+	@test -d $(XCODEPROJ) || (echo 'Missing $(XCODEPROJ); run make swift-generate' >&2; exit 1)
 	xcodebuild -project $(XCODEPROJ) -scheme $(SCHEME) -configuration Debug -destination 'platform=macOS' clean
 
-build: require-xcode
-	@test -d $(XCODEPROJ) || (echo 'Missing $(XCODEPROJ); run make generate' >&2; exit 1)
+swift-build: require-xcode
+	@test -d $(XCODEPROJ) || (echo 'Missing $(XCODEPROJ); run make swift-generate' >&2; exit 1)
 	xcodebuild -project $(XCODEPROJ) -scheme $(SCHEME) -configuration Debug -destination 'platform=macOS' CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO 'OTHER_CODE_SIGN_FLAGS=-r=designated\ =>\ identifier\ "com.myekraken.MyeKraken"' build
 
-test: require-xcode
-	@test -d $(XCODEPROJ) || (echo 'Missing $(XCODEPROJ); run make generate' >&2; exit 1)
+swift-test: require-xcode
+	@test -d $(XCODEPROJ) || (echo 'Missing $(XCODEPROJ); run make swift-generate' >&2; exit 1)
 	xcodebuild -project $(XCODEPROJ) -scheme $(SCHEME) -destination 'platform=macOS' CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO test

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/opt/homebrew/bin:${HOME}/.cargo/bin:${PATH}"
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_DIR="${ROOT_DIR}/build/MyeKraken.app"
+CONTENTS="${APP_DIR}/Contents"
+MACOS_DIR="${CONTENTS}/MacOS"
+RES_DIR="${CONTENTS}/Resources"
+
+cd "${ROOT_DIR}"
+
+echo "Building myekraken (release)..."
+cargo build --release -p myekraken-app
+
+echo "Assembling ${APP_DIR}..."
+rm -rf "${APP_DIR}"
+mkdir -p "${MACOS_DIR}" "${RES_DIR}"
+
+cp "${ROOT_DIR}/target/release/myekraken" "${MACOS_DIR}/MyeKraken"
+
+# Render Info.plist with concrete bundle values (matching Config/Info.plist keys)
+sed \
+  -e 's/\$(DEVELOPMENT_LANGUAGE)/en/g' \
+  -e 's/\$(EXECUTABLE_NAME)/MyeKraken/g' \
+  -e 's/\$(PRODUCT_BUNDLE_IDENTIFIER)/com.myekraken.MyeKraken/g' \
+  "${ROOT_DIR}/Config/Info.plist" > "${CONTENTS}/Info.plist"
+
+# Inject AppIcon keys and compile Assets.xcassets into AppIcon.icns + Assets.car if Xcode actool is available
+if command -v xcrun >/dev/null 2>&1 && [ -d "${ROOT_DIR}/MyeKraken/Resources/Assets.xcassets" ]; then
+  PARTIAL_PLIST="${ROOT_DIR}/build/assetcatalog_partial.plist"
+  xcrun actool \
+    --compile "${RES_DIR}" \
+    --platform macosx \
+    --minimum-deployment-target 15.0 \
+    --app-icon AppIcon \
+    --output-partial-info-plist "${PARTIAL_PLIST}" \
+    "${ROOT_DIR}/MyeKraken/Resources/Assets.xcassets" >/dev/null
+  /usr/libexec/PlistBuddy -c "Merge ${PARTIAL_PLIST}" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
+  rm -f "${PARTIAL_PLIST}"
+fi
+
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.2.0" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 15.0" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :NSHighResolutionCapable bool true" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
+
+# Sign with stable designated requirement so macOS Microphone + Screen & System Audio TCC grants persist across rebuilds
+codesign \
+  --force \
+  --sign - \
+  -r='designated => identifier "com.myekraken.MyeKraken"' \
+  --entitlements "${ROOT_DIR}/Config/MyeKraken.entitlements" \
+  --timestamp=none \
+  "${APP_DIR}"
+
+echo "Built and signed: ${APP_DIR}"

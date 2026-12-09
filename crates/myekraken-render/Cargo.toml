@@ -1,0 +1,11 @@
+[package]
+name = "myekraken-render"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+half.workspace = true
+myekraken-core = { path = "../myekraken-core" }
+pollster.workspace = true
+wgpu.workspace = true

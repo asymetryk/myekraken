@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/myekraken-core",
+    "crates/myekraken-render",
+    "crates/myekraken-audio",
+    "crates/myekraken-app",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+bytemuck = { version = "1.22", features = ["derive", "min_const_generics"] }
+cpal = "0.15"
+directories = "6.0"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu"] }
+half = "2.4"
+pollster = "0.4"
+realfft = "3.4"
+rfd = "0.15"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+symphonia = { version = "0.5", features = ["all-codecs", "all-formats"] }
+tempfile = "3.19"
+thiserror = "2.0"
+uuid = { version = "1.16", features = ["v4", "serde"] }
+wgpu = "24.0"
