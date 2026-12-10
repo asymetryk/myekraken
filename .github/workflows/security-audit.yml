@@ -1,0 +1,43 @@
+name: Security Audit
+
+on:
+  push:
+    branches: [rust-wgpu, main]
+  pull_request:
+    branches: [rust-wgpu, main]
+  schedule:
+    # Weekly Monday at 09:00 UTC to catch newly published CVEs
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  lockfile-and-osv-audit:
+    name: Lockfile Pinning & OSV/RustSec Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact pinning, SHA-256 lockfile integrity, and OSV/RustSec CVEs
+        run: python3 ./Scripts/audit-crates.py
+
+  rustsec-cargo-audit:
+    name: RustSec cargo-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  cargo-deny:
+    name: cargo-deny (Advisories, Licenses, Sources, Bans)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
