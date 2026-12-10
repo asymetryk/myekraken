@@ -91,7 +91,7 @@ Install a C compiler, `pkg-config`, ALSA development headers (required by `cpal`
 
 - **Ubuntu / Debian:**
   - Run `sudo apt update`
-  - Run `sudo apt install -y git build-essential pkg-config libasound2-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers vulkan-tools xdg-desktop-portal`
+  - Run `sudo apt install -y curl git build-essential pkg-config libasound2-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers vulkan-tools xdg-desktop-portal`
   - *(If using an NVIDIA GPU, install your distro's proprietary NVIDIA Vulkan driver instead of relying on Mesa.)*
 - **Fedora / RHEL-family:**
   - Run `sudo dnf install -y git gcc gcc-c++ pkgconf-pkg-config alsa-lib-devel libxkbcommon-devel wayland-devel mesa-vulkan-drivers vulkan-tools xdg-desktop-portal`
