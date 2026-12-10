@@ -3,6 +3,7 @@ name = "myekraken-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "Cross-platform real-time audio visualizer inspired by Cthugha (Rust + wgpu + egui)"
 repository = "https://github.com/djshaw01/myekraken"
 
