@@ -3,6 +3,26 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:${HOME}/.cargo/bin:${PATH}"
 
+UNIVERSAL=0
+DMG_OUT=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --universal)
+      UNIVERSAL=1
+      shift
+      ;;
+    --dmg)
+      DMG_OUT="${2:?Missing path after --dmg}"
+      shift 2
+      ;;
+    *)
+      echo "Usage: $0 [--universal] [--dmg <output.dmg>]" >&2
+      exit 1
+      ;;
+  esac
+done
+
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="${ROOT_DIR}/build/MyeKraken.app"
 STAGE_DIR="${ROOT_DIR}/build/.MyeKraken.staging"
@@ -12,14 +32,30 @@ RES_DIR="${CONTENTS}/Resources"
 
 cd "${ROOT_DIR}"
 
-echo "Building myekraken (release, locked)..."
-cargo build --release --locked -p myekraken-app
+# Read workspace version from Cargo.toml (fallback to 0.2.0 if unavailable)
+VERSION="$(awk -F'"' '/^version[[:space:]]*=/ {print $2; exit}' "${ROOT_DIR}/Cargo.toml")"
+VERSION="${VERSION:-0.2.0}"
 
-echo "Assembling ${APP_DIR}..."
 rm -rf "${STAGE_DIR}"
 mkdir -p "${MACOS_DIR}" "${RES_DIR}"
 
-cp "${ROOT_DIR}/target/release/myekraken" "${MACOS_DIR}/MyeKraken"
+if [[ "${UNIVERSAL}" -eq 1 ]]; then
+  echo "Building myekraken (release, locked, macOS universal arm64 + x86_64)..."
+  cargo build --release --locked --target aarch64-apple-darwin -p myekraken-app
+  cargo build --release --locked --target x86_64-apple-darwin -p myekraken-app
+  lipo -create \
+    "${ROOT_DIR}/target/aarch64-apple-darwin/release/myekraken" \
+    "${ROOT_DIR}/target/x86_64-apple-darwin/release/myekraken" \
+    -output "${MACOS_DIR}/MyeKraken"
+  chmod +x "${MACOS_DIR}/MyeKraken"
+  lipo -info "${MACOS_DIR}/MyeKraken"
+else
+  echo "Building myekraken (release, locked)..."
+  cargo build --release --locked -p myekraken-app
+  cp "${ROOT_DIR}/target/release/myekraken" "${MACOS_DIR}/MyeKraken"
+fi
+
+echo "Assembling ${APP_DIR} (v${VERSION})..."
 
 # Render Info.plist with concrete bundle values (matching Config/Info.plist keys)
 sed \
@@ -42,7 +78,7 @@ if command -v xcrun >/dev/null 2>&1 && [ -d "${ROOT_DIR}/MyeKraken/Resources/Ass
   rm -f "${PARTIAL_PLIST}"
 fi
 
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.2.0" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 15.0" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c "Add :NSHighResolutionCapable bool true" "${CONTENTS}/Info.plist" >/dev/null 2>&1 || true
 
@@ -50,14 +86,26 @@ fi
 rm -rf "${APP_DIR}"
 mv "${STAGE_DIR}" "${APP_DIR}"
 
-# Sign with stable designated requirement so macOS Microphone + Screen & System Audio TCC grants persist across rebuilds
-codesign \
-  --force \
-  --sign - \
-  -r='designated => identifier "com.myekraken.MyeKraken"' \
-  --entitlements "${ROOT_DIR}/Config/MyeKraken.entitlements" \
-  --timestamp=none \
-  "${APP_DIR}"
+# Sign with Apple Developer ID when CODESIGN_IDENTITY is configured (release CI),
+# otherwise ad-hoc sign with a stable designated requirement so local macOS TCC grants persist.
+SIGN_ID="${CODESIGN_IDENTITY:--}"
+if [[ "${SIGN_ID}" == "-" ]]; then
+  codesign \
+    --force \
+    --sign - \
+    -r='designated => identifier "com.myekraken.MyeKraken"' \
+    --entitlements "${ROOT_DIR}/Config/MyeKraken.entitlements" \
+    --timestamp=none \
+    "${APP_DIR}"
+else
+  codesign \
+    --force \
+    --sign "${SIGN_ID}" \
+    --options runtime \
+    --entitlements "${ROOT_DIR}/Config/MyeKraken.entitlements" \
+    --timestamp \
+    "${APP_DIR}"
+fi
 
 # Refresh LaunchServices metadata so Finder and Dock immediately display AppIcon
 touch "${APP_DIR}"
@@ -67,3 +115,19 @@ if [ -x "${LSREGISTER}" ]; then
 fi
 
 echo "Built and signed: ${APP_DIR}"
+
+if [[ -n "${DMG_OUT}" ]]; then
+  DMG_STAGE="${ROOT_DIR}/build/.dmg.staging"
+  rm -rf "${DMG_STAGE}" "${DMG_OUT}"
+  mkdir -p "${DMG_STAGE}" "$(dirname "${DMG_OUT}")"
+  cp -R "${APP_DIR}" "${DMG_STAGE}/MyeKraken.app"
+  ln -s /Applications "${DMG_STAGE}/Applications"
+  hdiutil create \
+    -volname "MyeKraken ${VERSION}" \
+    -srcfolder "${DMG_STAGE}" \
+    -ov \
+    -format UDZO \
+    "${DMG_OUT}" >/dev/null
+  rm -rf "${DMG_STAGE}"
+  echo "Packaged DMG: ${DMG_OUT}"
+fi

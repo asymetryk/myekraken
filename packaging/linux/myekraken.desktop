@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MyeKraken
+Comment=Real-time audio visualizer inspired by Cthugha (Rust + wgpu)
+Exec=/usr/bin/myekraken
+Icon=myekraken
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+StartupWMClass=myekraken

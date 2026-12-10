@@ -2,6 +2,9 @@
 name = "myekraken-app"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+description = "Cross-platform real-time audio visualizer inspired by Cthugha (Rust + wgpu + egui)"
+repository = "https://github.com/djshaw01/myekraken"
 
 [[bin]]
 name = "myekraken"
@@ -14,3 +17,19 @@ myekraken-core = { path = "../myekraken-core" }
 myekraken-render = { path = "../myekraken-render" }
 rfd.workspace = true
 wgpu.workspace = true
+
+[package.metadata.deb]
+name = "myekraken"
+maintainer = "djshaw01 <https://github.com/djshaw01/myekraken>"
+copyright = "2026 MyeKraken Contributors"
+extended-description = """\
+MyeKraken is a real-time audio visualizer inspired by the classic Cthugha aesthetic, \
+built in Rust with wgpu (Vulkan), egui, cpal, symphonia, and realfft."""
+depends = "$auto, libvulkan1, xdg-desktop-portal"
+section = "sound"
+priority = "optional"
+assets = [
+    ["target/release/myekraken", "usr/bin/myekraken", "755"],
+    ["../../packaging/linux/myekraken.desktop", "usr/share/applications/myekraken.desktop", "644"],
+    ["../../MyeKraken/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256.png", "usr/share/icons/hicolor/256x256/apps/myekraken.png", "644"],
+]

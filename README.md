@@ -12,6 +12,18 @@ For a full architectural and facility-by-facility breakdown, see [TECHNICAL.md](
 
 ---
 
+## Prebuilt Releases (GitHub Actions)
+
+Merging a pull request into `main` automatically runs [.github/workflows/release.yml](.github/workflows/release.yml) (also runnable manually via **Actions → Release Build → Run workflow** as a draft release) and publishes signed/checksummed installers with `SHA256SUMS.txt`:
+
+- **macOS (Universal — Apple Silicon & Intel, Metal):** `MyeKraken-<ver>-macos-universal.dmg` (drag `MyeKraken.app` to Applications)
+- **Windows x64 / ARM64:** `MyeKraken-<ver>-windows-x64.msi` and `MyeKraken-<ver>-windows-arm64.msi` (WiX v5 MSI installers)
+- **Linux x86_64 / ARM64 (Debian / Ubuntu):** `myekraken_<ver>_amd64.deb` and `myekraken_<ver>_arm64.deb` — install locally with `sudo apt install ./myekraken_<ver>_amd64.deb` (or `_arm64.deb`)
+
+*(For macOS Apple Developer ID signing & notarization in CI, configure optional repository secrets `APPLE_CERT_P12_BASE64`, `APPLE_CERT_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, and `APPLE_NOTARY_ISSUER_ID`; without them, CI uses ad-hoc designated-requirement signing.)*
+
+---
+
 ## Build & Run by Platform
 
 All platforms require **Rust 1.85 or later** (Edition 2024) and **Git**. Verify your Rust toolchain at any time with `rustc --version` and `cargo --version`.
