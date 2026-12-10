@@ -2,7 +2,7 @@
 
 **MyeKraken** is a cross-platform real-time audio visualizer inspired by the classic Cthugha aesthetic, built cleanly from scratch in **Rust**, **wgpu (WGSL)**, **egui/eframe**, **cpal**, **symphonia**, **realfft**, and a small **Swift ScreenCaptureKit FFI bridge** on macOS.
 
-*(On this `rust-wgpu` branch, the primary application is the portable Rust + `wgpu` + `egui` implementation targeting macOS, Windows, and Linux; the original Swift/Metal macOS project remains intact on `main` and via `make swift-*` targets.)*
+*(The primary application is the portable Rust + `wgpu` + `egui` implementation targeting macOS, Windows, and Linux; the original Swift/Metal macOS project remains intact via `make swift-*` targets.)*
 
 ## Executive Summary
 
@@ -40,7 +40,7 @@ All platforms require **Rust 1.85 or later** (Edition 2024) and **Git**. Verify 
   - **Homebrew:** Run `brew install rust`.
 
 #### 2. Clone the Repository
-- Run `git clone -b rust-wgpu https://github.com/djshaw01/myekraken.git`
+- Run `git clone https://github.com/djshaw01/myekraken.git`
 - Run `cd myekraken`
 
 #### 3. Build, Test & Run
@@ -72,7 +72,7 @@ Building the signed `.app` bundle packages the release binary with `Config/Info.
 
 #### 2. Clone the Repository
 In PowerShell or Command Prompt:
-- Run `git clone -b rust-wgpu https://github.com/djshaw01/myekraken.git`
+- Run `git clone https://github.com/djshaw01/myekraken.git`
 - Run `cd myekraken`
 
 #### 3. Build, Test & Run
@@ -102,7 +102,7 @@ Install a C compiler, `pkg-config`, ALSA development headers (required by `cpal`
   - Load Cargo into your current shell with `source "$HOME/.cargo/env"` and confirm `rustc --version` is `1.85.0` or newer.
 
 #### 2. Clone the Repository
-- Run `git clone -b rust-wgpu https://github.com/djshaw01/myekraken.git`
+- Run `git clone https://github.com/djshaw01/myekraken.git`
 - Run `cd myekraken`
 
 #### 3. Build, Test & Run
