@@ -54,7 +54,8 @@ fn configure_visuals(ctx: &egui::Context) {
     visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(18, 20, 26, 224);
     visuals.window_fill = egui::Color32::from_rgba_unmultiplied(18, 20, 26, 224);
     visuals.selection.bg_fill = egui::Color32::from_rgb(26, 130, 220);
-    ctx.set_visuals(visuals);
+    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals);
 }
 
 struct MyeKrakenApp {
@@ -75,6 +76,7 @@ struct MyeKrakenApp {
 
     visualizer: WgpuVisualizerRenderer,
     canvas_tex_id: egui::TextureId,
+    gpu_info: String,
 
     inspector_visible: bool,
     advanced_visible: bool,
@@ -117,6 +119,18 @@ impl MyeKrakenApp {
             visualizer.present_view(),
             wgpu::FilterMode::Nearest,
         );
+        let adapter_info = render_state.adapter.get_info();
+        let dev_kind = match adapter_info.device_type {
+            wgpu::DeviceType::DiscreteGpu => "Discrete",
+            wgpu::DeviceType::IntegratedGpu => "Integrated",
+            wgpu::DeviceType::VirtualGpu => "Virtual",
+            wgpu::DeviceType::Cpu => "CPU",
+            wgpu::DeviceType::Other => "Other",
+        };
+        let gpu_info = format!(
+            "{} ({:?}, {})",
+            adapter_info.name, adapter_info.backend, dev_kind
+        );
 
         let now = Instant::now();
         let initial_source = discovered.preferred_system_audio();
@@ -137,6 +151,7 @@ impl MyeKrakenApp {
             is_locked: false,
             visualizer,
             canvas_tex_id,
+            gpu_info,
             inspector_visible: false,
             advanced_visible: false,
             diagnostics_visible: false,
@@ -397,7 +412,12 @@ impl MyeKrakenApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.monospace(format!("{:.0} FPS", rm.fps));
+                                    let fps_text = if rm.fps < 10.0 {
+                                        format!("{:.1} FPS", rm.fps)
+                                    } else {
+                                        format!("{:.0} FPS", rm.fps)
+                                    };
+                                    ui.monospace(fps_text);
                                 },
                             );
                         });
@@ -471,6 +491,9 @@ impl MyeKrakenApp {
                                 },
                             );
                         });
+                        ui.small(
+                            egui::RichText::new(format!("GPU: {}", self.gpu_info)).monospace(),
+                        );
                     });
             });
     }

@@ -435,7 +435,12 @@ impl WgpuVisualizerRenderer {
         } else {
             1.0 / 60.0
         };
-        let inst_fps = 1.0 / (clamped_dt as f64);
+        let measured_dt = if raw_dt.is_finite() && raw_dt > 0.0 {
+            raw_dt.clamp(1.0 / 1000.0, 10.0)
+        } else {
+            clamped_dt
+        };
+        let inst_fps = 1.0 / (measured_dt as f64);
         self.metrics.fps = if self.metrics.fps == 0.0 {
             inst_fps
         } else {
