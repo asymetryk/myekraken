@@ -941,4 +941,24 @@ fn classic_overwrite_retro_grid_advection_and_controls_verified() {
     assert!(luma(px_art[mid_idx]) > luma(px_base[mid_idx]) + 0.15);
     assert!(luma(px_lift[mid_idx]) > luma(px_base[mid_idx]) + 0.15);
     assert!(mad_rgba(&px_art, &px_lift) > 0.02);
+
+    // End-to-end WgpuVisualizerRenderer creation, sRGB display view, resize, and frame execution.
+    let mut renderer = WgpuVisualizerRenderer::new(&h.device, &h.queue, 128, 80, false);
+    let config = myekraken_core::VisualPreset::built_ins()[7].render_configuration();
+    let features = myekraken_core::AudioFeatureFrame {
+        rms: 0.45,
+        peak: 0.70,
+        bass: 0.55,
+        mid: 0.42,
+        treble: 0.35,
+        flux: 0.30,
+        transient: 0.40,
+        sequence: 1,
+        ..Default::default()
+    };
+    renderer.render_frame(&h.device, &h.queue, &config, &features, &wf, 1.0 / 60.0);
+    let resized = renderer.ensure_size(&h.device, &h.queue, 160, 100, true);
+    assert!(resized);
+    renderer.render_frame(&h.device, &h.queue, &config, &features, &wf, 1.0 / 60.0);
+    assert_eq!(renderer.metrics().frame, 2);
 }

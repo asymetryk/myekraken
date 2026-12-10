@@ -748,11 +748,13 @@ fn create_present_texture(
     let storage_view = tex.create_view(&wgpu::TextureViewDescriptor {
         label: Some("present_storage_view"),
         format: Some(wgpu::TextureFormat::Rgba8Unorm),
+        usage: Some(wgpu::TextureUsages::STORAGE_BINDING),
         ..Default::default()
     });
     let display_view = tex.create_view(&wgpu::TextureViewDescriptor {
         label: Some("present_display_srgb_view"),
         format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+        usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
         ..Default::default()
     });
     (tex, storage_view, display_view)
