@@ -346,16 +346,26 @@ impl WgpuVisualizerRenderer {
     ) -> bool {
         let dw = width.max(1);
         let dh = height.max(1);
+        let target_sim = Self::simulation_dimensions(dw, dh, retro_grid);
+        let need_present_resize = (dw, dh) != self.drawable_size;
+        let need_sim_resize = target_sim != self.sim_size || retro_grid != self.current_retro_grid;
+
+        // Wait for any in-flight GPU / software-WARP work referencing the old textures
+        // before dropping and recreating them (prevents use-after-free faults in d3d10warp.dll
+        // during rapid window drags or retro-grid toggles).
+        if need_present_resize || need_sim_resize {
+            device.poll(wgpu::Maintain::Wait);
+        }
+
         let mut present_recreated = false;
-        if (dw, dh) != self.drawable_size {
+        if need_present_resize {
             let (tex, view) = create_present_texture(device, dw, dh);
             self.present_texture = tex;
             self.present_view = view;
             self.drawable_size = (dw, dh);
             present_recreated = true;
         }
-        let target_sim = Self::simulation_dimensions(dw, dh, retro_grid);
-        if target_sim != self.sim_size || retro_grid != self.current_retro_grid {
+        if need_sim_resize {
             let (textures, views) = create_sim_textures(device, target_sim.0, target_sim.1);
             self.sim_textures = textures;
             self.sim_views = views;

@@ -1237,49 +1237,51 @@ impl eframe::App for MyeKrakenApp {
         // Step live GPU visualizer via wgpu compute shaders.
         let full_rect = ctx.screen_rect();
         let ppp = ctx.pixels_per_point();
-        let phys_w = ((full_rect.width() * ppp).round() as u32).max(1);
-        let phys_h = ((full_rect.height() * ppp).round() as u32).max(1);
+        let phys_w = (full_rect.width() * ppp).round() as u32;
+        let phys_h = (full_rect.height() * ppp).round() as u32;
 
-        if let Some(render_state) = frame.wgpu_render_state() {
-            let features = self.analyzer.snapshots.copy();
-            let waveform = self.audio_hub.waveforms.copy();
-            let config = self.selected_preset.render_configuration();
+        if phys_w > 0 && phys_h > 0 {
+            if let Some(render_state) = frame.wgpu_render_state() {
+                let features = self.analyzer.snapshots.copy();
+                let waveform = self.audio_hub.waveforms.copy();
+                let config = self.selected_preset.render_configuration();
 
-            let resized = self.visualizer.ensure_size(
-                &render_state.device,
-                &render_state.queue,
-                phys_w,
-                phys_h,
-                config.retro_grid,
-            );
-            let recreated = self.visualizer.render_frame(
-                &render_state.device,
-                &render_state.queue,
-                &config,
-                &features,
-                &waveform,
-                dt,
-            );
-            if resized || recreated {
-                render_state.renderer.write().update_egui_texture_from_wgpu_texture(
+                let resized = self.visualizer.ensure_size(
                     &render_state.device,
-                    self.visualizer.present_view(),
-                    wgpu::FilterMode::Nearest,
-                    self.canvas_tex_id,
+                    &render_state.queue,
+                    phys_w,
+                    phys_h,
+                    config.retro_grid,
                 );
-            }
-            self.renderer_metrics = self.visualizer.metrics();
-
-            if self.change_on_new_song
-                && self.auto_controller.update(
-                    dt,
+                let recreated = self.visualizer.render_frame(
+                    &render_state.device,
+                    &render_state.queue,
+                    &config,
                     &features,
-                    self.is_locked,
-                    self.silence_gap_secs,
-                )
-            {
-                self.randomize_preset();
-                self.toast("New song — randomized effects");
+                    &waveform,
+                    dt,
+                );
+                if resized || recreated {
+                    render_state.renderer.write().update_egui_texture_from_wgpu_texture(
+                        &render_state.device,
+                        self.visualizer.present_view(),
+                        wgpu::FilterMode::Nearest,
+                        self.canvas_tex_id,
+                    );
+                }
+                self.renderer_metrics = self.visualizer.metrics();
+
+                if self.change_on_new_song
+                    && self.auto_controller.update(
+                        dt,
+                        &features,
+                        self.is_locked,
+                        self.silence_gap_secs,
+                    )
+                {
+                    self.randomize_preset();
+                    self.toast("New song — randomized effects");
+                }
             }
         }
 
