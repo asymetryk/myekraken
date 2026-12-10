@@ -951,6 +951,45 @@ impl MyeKrakenApp {
                                     &mut lock_toggle,
                                 );
 
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.strong("Gamma");
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let is_default_gamma =
+                                                (params.artistic_gamma - 1.0).abs() < 0.005
+                                                    && (params.gamma_lift - 1.0).abs() < 0.005;
+                                            if ui
+                                                .add_enabled(
+                                                    !is_default_gamma,
+                                                    egui::Button::new("Reset").small(),
+                                                )
+                                                .clicked()
+                                            {
+                                                params.artistic_gamma = 1.0;
+                                                params.gamma_lift = 1.0;
+                                            }
+                                        },
+                                    );
+                                });
+                                ranged_slider(
+                                    ui,
+                                    "Artistic Gamma",
+                                    &mut params.artistic_gamma,
+                                    0.40..=2.20,
+                                    |v| format!("{v:.2}"),
+                                    "Shapes flame intensity before palette lookup (< 1.0 fuller hotter trails, > 1.0 deeper dark contrast).",
+                                );
+                                ranged_slider(
+                                    ui,
+                                    "Gamma Lift",
+                                    &mut params.gamma_lift,
+                                    0.40..=2.20,
+                                    |v| format!("{v:.2}"),
+                                    "Adjusts final RGB output gamma after palette lookup (< 1.0 bright pastel glow, > 1.0 deeper CRT contrast).",
+                                );
+
                                 if let Some(field) = lock_toggle {
                                     self.toggle_field_lock(field);
                                 }
@@ -1156,6 +1195,26 @@ fn param_slider(
     });
     ui.spacing_mut().slider_width = ui.available_width() - 4.0;
     ui.add(egui::Slider::new(value, 0.0..=1.0).show_value(false));
+}
+
+fn ranged_slider(
+    ui: &mut egui::Ui,
+    title: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    format: impl Fn(f32) -> String,
+    tooltip: &str,
+) {
+    let formatted = format(*value);
+    ui.horizontal(|ui| {
+        ui.small(title).on_hover_text(tooltip);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.small(egui::RichText::new(&formatted).monospace().weak());
+        });
+    });
+    ui.spacing_mut().slider_width = ui.available_width() - 4.0;
+    ui.add(egui::Slider::new(value, range).show_value(false))
+        .on_hover_text(tooltip);
 }
 
 fn draw_spectrum_bars(ui: &mut egui::Ui, bands: &[f32; 32], width: f32, height: f32) {

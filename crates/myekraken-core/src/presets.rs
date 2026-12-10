@@ -433,6 +433,10 @@ pub struct VisualParameters {
     pub audio_influence: f32,
     #[serde(default = "half")]
     pub speed: f32,
+    #[serde(default = "one")]
+    pub artistic_gamma: f32,
+    #[serde(default = "one")]
+    pub gamma_lift: f32,
 }
 
 fn default_intensity() -> f32 {
@@ -464,6 +468,8 @@ impl Default for VisualParameters {
             center_y: 0.5,
             audio_influence: 1.0,
             speed: 0.5,
+            artistic_gamma: 1.0,
+            gamma_lift: 1.0,
         }
     }
 }
@@ -494,7 +500,17 @@ impl VisualParameters {
             center_y: clamp01(self.center_y),
             audio_influence: clamp01(self.audio_influence),
             speed: clamp01(self.speed),
+            artistic_gamma: clamp_gamma(self.artistic_gamma),
+            gamma_lift: clamp_gamma(self.gamma_lift),
         }
+    }
+}
+
+fn clamp_gamma(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.40, 2.20)
+    } else {
+        1.0
     }
 }
 

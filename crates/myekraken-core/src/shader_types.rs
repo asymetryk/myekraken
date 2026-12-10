@@ -10,9 +10,9 @@ pub const SHADER_WARP_RINGS: usize = 8;
 pub const SHADER_FLAG_OVERWRITE_SEED: u32 = 1 << 0;
 pub const SHADER_FLAG_RETRO_GRID: u32 = 1 << 1;
 
-/// Shared CPU/GPU uniform struct (128 bytes, 16-byte aligned, pure u32/f32 for WGSL portability).
+/// Shared CPU/GPU uniform struct (144 bytes, 16-byte aligned, pure u32/f32 for WGSL portability).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct ShaderRenderUniforms {
     pub frame_lo: u32,
     pub frame_hi: u32,
@@ -46,6 +46,20 @@ pub struct ShaderRenderUniforms {
     pub audio_influence: f32,
     pub speed: f32,
     pub sim_time: f32,
+    pub artistic_gamma: f32,
+    pub gamma_lift: f32,
+    pub _pad0: f32,
+    pub _pad1: f32,
+}
+
+impl Default for ShaderRenderUniforms {
+    fn default() -> Self {
+        Self {
+            artistic_gamma: 1.0,
+            gamma_lift: 1.0,
+            ..Self::zeroed()
+        }
+    }
 }
 
 impl ShaderRenderUniforms {
@@ -108,6 +122,10 @@ impl ShaderRenderUniforms {
             } else {
                 0.0
             },
+            artistic_gamma: bounded_gamma(p.artistic_gamma),
+            gamma_lift: bounded_gamma(p.gamma_lift),
+            _pad0: 0.0,
+            _pad1: 0.0,
         }
     }
 }
@@ -157,8 +175,16 @@ fn bounded01(v: f32) -> f32 {
     }
 }
 
+fn bounded_gamma(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.40, 2.20)
+    } else {
+        1.0
+    }
+}
+
 const _: () = {
-    assert!(std::mem::size_of::<ShaderRenderUniforms>() == 128);
+    assert!(std::mem::size_of::<ShaderRenderUniforms>() == 144);
     assert!(std::mem::size_of::<ShaderRenderUniforms>() % 16 == 0);
     assert!(std::mem::size_of::<ShaderWaveformBuffer>() == 640 * 4);
     assert!(std::mem::size_of::<ShaderWaveState>() % 16 == 0);

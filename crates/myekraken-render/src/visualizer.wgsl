@@ -43,6 +43,10 @@ struct Uniforms {
     audio_influence: f32,
     speed: f32,
     sim_time: f32,
+    artistic_gamma: f32,
+    gamma_lift: f32,
+    _pad0: f32,
+    _pad1: f32,
 };
 
 struct WaveformBuffer {
@@ -696,7 +700,9 @@ fn present_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let retro = (u.render_flags & SHADER_FLAG_RETRO_GRID) != 0u;
-    let intensity = clamp(sample_field(input_tex, clamp(q, vec2<f32>(0.0), vec2<f32>(1.0)), retro), 0.0, 1.0);
+    let raw_intensity = clamp(sample_field(input_tex, clamp(q, vec2<f32>(0.0), vec2<f32>(1.0)), retro), 0.0, 1.0);
+    let art_gamma = clamp(u.artistic_gamma, 0.25, 4.0);
+    let intensity = select(pow(raw_intensity, art_gamma), 0.0, raw_intensity <= 0.0);
     var palette_index = min(255u, u32(round(intensity * 255.0)));
 
     if (u.palette_modulation != 0u && palette_index > 0u) {
@@ -704,7 +710,14 @@ fn present_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
         palette_index = 1u + ((palette_index - 1u + shift) % 255u);
     }
 
-    textureStore(output_rgba_tex, p, palette[palette_index]);
+    let base_rgba = palette[palette_index];
+    let lift_gamma = clamp(u.gamma_lift, 0.25, 4.0);
+    let lifted_rgb = clamp(
+        pow(max(base_rgba.rgb, vec3<f32>(0.0)), vec3<f32>(lift_gamma)),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0)
+    );
+    textureStore(output_rgba_tex, p, vec4<f32>(lifted_rgb, base_rgba.a));
 }
 
 @compute @workgroup_size(8, 8, 1)
