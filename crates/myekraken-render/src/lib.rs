@@ -16,6 +16,15 @@ pub struct RendererMetrics {
     pub waveform_sequence: u64,
 }
 
+struct SimBindGroups {
+    /// Indexed by `retained_in`: `[0 -> 1, 1 -> 0]`.
+    translate: [wgpu::BindGroup; 2],
+    /// Indexed by source texture: `[0 -> scratch(2), 1 -> scratch(2)]`.
+    to_scratch: [wgpu::BindGroup; 2],
+    /// Indexed by `retained_out`: `[scratch(2) -> 0, scratch(2) -> 1]`.
+    from_scratch: [wgpu::BindGroup; 2],
+}
+
 pub struct WgpuVisualizerRenderer {
     translate_pipeline: wgpu::ComputePipeline,
     feedback_pipeline: wgpu::ComputePipeline,
@@ -38,8 +47,10 @@ pub struct WgpuVisualizerRenderer {
 
     sim_textures: [wgpu::Texture; 3],
     sim_views: [wgpu::TextureView; 3],
+    sim_bgs: SimBindGroups,
     present_texture: wgpu::Texture,
     present_view: wgpu::TextureView,
+    present_bgs: [wgpu::BindGroup; 2],
 
     drawable_size: (u32, u32),
     sim_size: (u32, u32),
@@ -279,6 +290,14 @@ impl WgpuVisualizerRenderer {
         let sim_size = Self::simulation_dimensions(dw, dh, retro_grid);
         let (sim_textures, sim_views) = create_sim_textures(device, sim_size.0, sim_size.1);
         let (present_texture, present_view) = create_present_texture(device, dw, dh);
+        let sim_bgs = build_sim_bind_groups(device, &scalar_io_bgl, &sim_views);
+        let present_bgs = build_present_bind_groups(
+            device,
+            &present_io_bgl,
+            &sim_views,
+            &present_view,
+            &palette_buf,
+        );
 
         let renderer = Self {
             translate_pipeline,
@@ -298,8 +317,10 @@ impl WgpuVisualizerRenderer {
             palette_buf,
             sim_textures,
             sim_views,
+            sim_bgs,
             present_texture,
             present_view,
+            present_bgs,
             drawable_size: (dw, dh),
             sim_size,
             current_retro_grid: retro_grid,
@@ -369,10 +390,20 @@ impl WgpuVisualizerRenderer {
             let (textures, views) = create_sim_textures(device, target_sim.0, target_sim.1);
             self.sim_textures = textures;
             self.sim_views = views;
+            self.sim_bgs = build_sim_bind_groups(device, &self.scalar_io_bgl, &self.sim_views);
             self.sim_size = target_sim;
             self.current_retro_grid = retro_grid;
             self.retained_index = 0;
             self.clear_sim_textures(queue);
+        }
+        if need_present_resize || need_sim_resize {
+            self.present_bgs = build_present_bind_groups(
+                device,
+                &self.present_io_bgl,
+                &self.sim_views,
+                &self.present_view,
+                &self.palette_buf,
+            );
         }
         self.metrics.drawable_width = dw;
         self.metrics.drawable_height = dh;
@@ -459,7 +490,6 @@ impl WgpuVisualizerRenderer {
         queue.write_buffer(&self.palette_buf, 0, bytemuck::cast_slice(&palette_rgba));
 
         let retained_in = self.retained_index;
-        let scratch = 2usize;
         let retained_out = self.retained_index ^ 1;
         let (sw, sh) = self.sim_size;
         let (dw, dh) = self.drawable_size;
@@ -469,64 +499,46 @@ impl WgpuVisualizerRenderer {
         });
 
         if config.translation_map != TranslationMap::None {
-            let translate_bg = self.make_scalar_io_bg(device, retained_in, retained_out);
-            let feedback_bg = self.make_scalar_io_bg(device, retained_out, scratch);
             dispatch_2d(
                 &mut encoder,
                 &self.translate_pipeline,
-                &[&self.common_bg, &translate_bg],
+                &[&self.common_bg, &self.sim_bgs.translate[retained_in]],
                 sw,
                 sh,
             );
             dispatch_2d(
                 &mut encoder,
                 &self.feedback_pipeline,
-                &[&self.common_bg, &feedback_bg],
+                &[&self.common_bg, &self.sim_bgs.to_scratch[retained_out]],
                 sw,
                 sh,
             );
         } else {
-            let feedback_bg = self.make_scalar_io_bg(device, retained_in, scratch);
             dispatch_2d(
                 &mut encoder,
                 &self.feedback_pipeline,
-                &[&self.common_bg, &feedback_bg],
+                &[&self.common_bg, &self.sim_bgs.to_scratch[retained_in]],
                 sw,
                 sh,
             );
         }
 
-        let wave_bg = self.make_scalar_io_bg(device, scratch, retained_out);
         dispatch_2d(
             &mut encoder,
             &self.wave_pipeline,
-            &[&self.common_bg, &wave_bg, &self.wave_extra_bg],
+            &[
+                &self.common_bg,
+                &self.sim_bgs.from_scratch[retained_out],
+                &self.wave_extra_bg,
+            ],
             sw,
             sh,
         );
 
-        let present_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("present_io_bg"),
-            layout: &self.present_io_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.sim_views[retained_out]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&self.present_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: self.palette_buf.as_entire_binding(),
-                },
-            ],
-        });
         dispatch_2d(
             &mut encoder,
             &self.present_pipeline,
-            &[&self.common_bg, &present_bg],
+            &[&self.common_bg, &self.present_bgs[retained_out]],
             dw,
             dh,
         );
@@ -538,28 +550,6 @@ impl WgpuVisualizerRenderer {
         self.metrics.frame = self.frame;
         self.metrics.waveform_sequence = waveform.sequence;
         present_recreated
-    }
-
-    fn make_scalar_io_bg(
-        &self,
-        device: &wgpu::Device,
-        input_idx: usize,
-        output_idx: usize,
-    ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scalar_io_bg"),
-            layout: &self.scalar_io_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.sim_views[input_idx]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.sim_views[output_idx]),
-                },
-            ],
-        })
     }
 
     fn clear_sim_textures(&self, queue: &wgpu::Queue) {
@@ -714,6 +704,63 @@ fn create_present_texture(
         ..Default::default()
     });
     (tex, view)
+}
+
+fn build_sim_bind_groups(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sim_views: &[wgpu::TextureView; 3],
+) -> SimBindGroups {
+    let mk = |in_idx: usize, out_idx: usize| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scalar_io_bg"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&sim_views[in_idx]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&sim_views[out_idx]),
+                },
+            ],
+        })
+    };
+    SimBindGroups {
+        translate: [mk(0, 1), mk(1, 0)],
+        to_scratch: [mk(0, 2), mk(1, 2)],
+        from_scratch: [mk(2, 0), mk(2, 1)],
+    }
+}
+
+fn build_present_bind_groups(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sim_views: &[wgpu::TextureView; 3],
+    present_view: &wgpu::TextureView,
+    palette_buf: &wgpu::Buffer,
+) -> [wgpu::BindGroup; 2] {
+    std::array::from_fn(|idx| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("present_io_bg"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&sim_views[idx]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(present_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: palette_buf.as_entire_binding(),
+                },
+            ],
+        })
+    })
 }
 
 fn dispatch_2d(
