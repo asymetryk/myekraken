@@ -16,6 +16,7 @@ targets = [
 [advisories]
 version = 2
 yanked = "deny"
+unmaintained = "all"
 ignore = [
     # Informational upstream "unmaintained" notices (0 CVEs / no security impact):
     # macOS-only via wgpu-hal 24 -> metal 0.31:
@@ -52,6 +53,7 @@ confidence-threshold = 0.8
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 highlight = "all"
 
 [sources]
