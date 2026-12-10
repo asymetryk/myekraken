@@ -36,9 +36,10 @@ Building the signed `.app` bundle packages the release binary with `Config/Info.
 
 - **Build & sign `build/MyeKraken.app`:** Run `make build` (or `./Scripts/bundle-macos-rust.sh`)
 - **Launch the app:** Run `open build/MyeKraken.app` (or `make run`)
-- **Run all automated unit, audio, and headless GPU tests (13 suites):** Run `make test` (or `cargo test --workspace`)
+- **Run all automated unit, audio, and headless GPU tests (14 suites):** Run `make test` (or `cargo test --workspace --locked`)
+- **Run dependency & CVE security audit:** Run `make audit` (or `python3 Scripts/audit-crates.py`)
 - **Clean build artifacts:** Run `make clean`
-- **Quick dev run without `.app` bundle:** Run `cargo run --release -p myekraken-app` *(note: macOS Screen & System Audio Recording requires running the signed `build/MyeKraken.app` bundle)*
+- **Quick dev run without `.app` bundle:** Run `cargo run --release --locked -p myekraken-app` *(note: macOS Screen & System Audio Recording requires running the signed `build/MyeKraken.app` bundle)*
 
 ---
 
@@ -48,8 +49,9 @@ Building the signed `.app` bundle packages the release binary with `Config/Info.
 - **Git for Windows:**
   - Install via `winget install Git.Git` or download from https://git-scm.com/download/win
 - **Visual Studio Build Tools (MSVC C++ linker & Windows SDK):**
-  - Install via `winget install Microsoft.VisualStudio.2022.BuildTools` (or download "Build Tools for Visual Studio" from https://visualstudio.microsoft.com/downloads/).
-  - In the Visual Studio Installer, select the **Desktop development with C++** workload (ensuring **MSVC build tools** and the **Windows 10/11 SDK** are checked).
+  - **x86_64 Windows:** Install with the C++ workload included via `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`
+  - **ARM64 Windows:** Include the ARM64 MSVC component via `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --includeRecommended"`
+  - *(Note: Running `winget install Microsoft.VisualStudio.2022.BuildTools` without `--override` installs only the empty installer shell with no C++ linker. If you already ran it without `--override`, open **Visual Studio Installer** from the Start Menu, click **Modify** on **Visual Studio Build Tools 2022**, check **Desktop development with C++** — and on ARM64 Windows also check **MSVC v143 - VS 2022 C++ ARM64/ARM64EC build tools (Latest)** under Individual Components — then click **Modify** and open a **new** PowerShell window.)*
 - **Rust 1.85+ & Cargo (`rustup`):**
   - Install via `winget install Rustlang.Rustup` or download `rustup-init.exe` from https://rustup.rs and accept the default MSVC toolchain.
   - Open a **new** PowerShell or Command Prompt window and confirm `rustc --version` reports `1.85.0` or newer.
@@ -62,9 +64,10 @@ In PowerShell or Command Prompt:
 - Run `cd myekraken`
 
 #### 3. Build, Test & Run
-- **Run all automated unit, audio, and headless GPU tests:** Run `cargo test --workspace`
-- **Build optimized release executable (`target\release\myekraken.exe`):** Run `cargo build --release -p myekraken-app`
-- **Build & launch directly:** Run `cargo run --release -p myekraken-app` (or double-click `target\release\myekraken.exe`)
+- **Run all automated unit, audio, and headless GPU tests:** Run `cargo test --workspace --locked`
+- **Run dependency & CVE security audit:** Run `python Scripts\audit-crates.py`
+- **Build optimized release executable (`target\release\myekraken.exe`):** Run `cargo build --release --locked -p myekraken-app`
+- **Build & launch directly:** Run `cargo run --release --locked -p myekraken-app` (or double-click `target\release\myekraken.exe`)
 - **Clean build artifacts:** Run `cargo clean`
 
 ---
@@ -91,14 +94,26 @@ Install a C compiler, `pkg-config`, ALSA development headers (required by `cpal`
 - Run `cd myekraken`
 
 #### 3. Build, Test & Run
-- **Run all automated unit, audio, and headless GPU tests:** Run `cargo test --workspace` *(or `make test`)*
-- **Build optimized release binary (`target/release/myekraken`):** Run `cargo build --release -p myekraken-app` *(or `make build`)*
-- **Build & launch directly:** Run `cargo run --release -p myekraken-app` *(or `make run`)*
+- **Run all automated unit, audio, and headless GPU tests:** Run `cargo test --workspace --locked` *(or `make test`)*
+- **Run dependency & CVE security audit:** Run `python3 Scripts/audit-crates.py` *(or `make audit`)*
+- **Build optimized release binary (`target/release/myekraken`):** Run `cargo build --release --locked -p myekraken-app` *(or `make build`)*
+- **Build & launch directly:** Run `cargo run --release --locked -p myekraken-app` *(or `make run`)*
 - **Clean build artifacts:** Run `cargo clean` *(or `make clean`)*
 
 #### Troubleshooting Linux Vulkan / Wayland
 - Confirm Vulkan is working with `vulkaninfo --summary`. If no hardware GPU is present (e.g. a VM), `mesa-vulkan-drivers` includes the Lavapipe software Vulkan driver.
-- If running under Wayland and you prefer XWayland, launch with `WINIT_UNIX_BACKEND=x11 cargo run --release -p myekraken-app`.
+- If running under Wayland and you prefer XWayland, launch with `WINIT_UNIX_BACKEND=x11 cargo run --release --locked -p myekraken-app`.
+
+---
+
+## Supply-Chain Security & Auditing
+
+All direct crate dependencies in `Cargo.toml` are exact-pinned (`=x.y.z`), `Cargo.lock` commits SHA-256 checksums for every resolved `crates.io` dependency, and all standard build/test commands enforce `--locked` so unreviewed dependency drift fails fast.
+
+- **Zero-install audit (pinning + SHA-256 lockfile + live OSV/RustSec CVE check):** Run `make audit` (or `python3 Scripts/audit-crates.py`)
+- **Optional full RustSec & policy CLI tools:** Install once with `cargo install cargo-audit --locked` and `cargo install cargo-deny --locked`; `make audit` automatically runs both against `deny.toml` when present.
+- **Automated CI checks:** `.github/workflows/security-audit.yml` runs lockfile/OSV scanning, `cargo-audit`, and `cargo-deny` on every push, PR, and weekly schedule.
+- See [security-audit.md](security-audit.md) for the latest dependency security audit synopsis.
 
 ---
 
@@ -148,6 +163,7 @@ MyeKraken supports audio capture from the **Audio Source** panel in the inspecto
 ## Documentation
 
 - [TECHNICAL.md](TECHNICAL.md) — Architecture and facility-by-facility technical reference
+- [security-audit.md](security-audit.md) — Crate dependency, CVE, and supply-chain hardening audit synopsis
 - [SPEC-DSP.md](SPEC-DSP.md) — Lock-free audio transport, FFT, perceptual AGC, and onset detection specification
 - [SPEC-RENDERING.md](SPEC-RENDERING.md) — 4-pass GPU compute pipeline, shaders, wave physics, palettes, and presets specification
 - [SPEC-PORTING.md](SPEC-PORTING.md) — Cross-platform Rust/`wgpu` porting architecture, OS audio mapping, and macOS ScreenCaptureKit Swift FFI bridge spec

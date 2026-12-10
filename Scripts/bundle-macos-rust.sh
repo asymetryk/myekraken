@@ -12,8 +12,8 @@ RES_DIR="${CONTENTS}/Resources"
 
 cd "${ROOT_DIR}"
 
-echo "Building myekraken (release)..."
-cargo build --release -p myekraken-app
+echo "Building myekraken (release, locked)..."
+cargo build --release --locked -p myekraken-app
 
 echo "Assembling ${APP_DIR}..."
 rm -rf "${STAGE_DIR}"

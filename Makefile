@@ -1,4 +1,4 @@
-.PHONY: build test run clean bundle swift-generate swift-clean swift-build swift-test
+.PHONY: build test audit run clean bundle swift-generate swift-clean swift-build swift-test
 
 XCODEPROJ := MyeKraken.xcodeproj
 SCHEME := MyeKraken
@@ -19,14 +19,27 @@ build: require-cargo
 	@if [ "$$(uname -s)" = "Darwin" ]; then \
 		./Scripts/bundle-macos-rust.sh; \
 	else \
-		"$(CARGO)" build --release -p myekraken-app; \
+		"$(CARGO)" build --release --locked -p myekraken-app; \
 	fi
 
 bundle: require-cargo
 	./Scripts/bundle-macos-rust.sh
 
 test: require-cargo
-	"$(CARGO)" test --workspace
+	"$(CARGO)" test --workspace --locked
+
+audit: require-cargo
+	python3 ./Scripts/audit-crates.py
+	@if command -v cargo-audit >/dev/null 2>&1; then \
+		"$(CARGO)" audit; \
+	else \
+		echo "Note: cargo-audit not installed (install with: cargo install cargo-audit --locked)"; \
+	fi
+	@if command -v cargo-deny >/dev/null 2>&1; then \
+		"$(CARGO)" deny check; \
+	else \
+		echo "Note: cargo-deny not installed (install with: cargo install cargo-deny --locked)"; \
+	fi
 
 run: build
 	@if [ "$$(uname -s)" = "Darwin" ]; then \

@@ -1,0 +1,61 @@
+# cargo-deny supply-chain & security policy for MyeKraken
+# Run locally with: cargo deny check (or make audit)
+
+[graph]
+all-features = false
+no-default-features = false
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+    # Informational upstream "unmaintained" notices (0 CVEs / no security impact):
+    # macOS-only via wgpu-hal 24 -> metal 0.31:
+    { id = "RUSTSEC-2024-0436", reason = "Transitive paste 1.0.15 via wgpu-hal -> metal; unmaintained only, no vulnerability." },
+    # All platforms via eframe 0.31 -> epaint -> ab_glyph -> owned_ttf_parser:
+    { id = "RUSTSEC-2026-0192", reason = "Transitive ttf-parser 0.25.1 via eframe/epaint; unmaintained only, no vulnerability." },
+    # Linux-only via rfd 0.15 -> ashpd -> zbus:
+    { id = "RUSTSEC-2026-0370", reason = "Transitive zvariant 5.15.1 via rfd/ashpd (Linux portal); unmaintained only, no vulnerability." },
+    { id = "RUSTSEC-2026-0371", reason = "Transitive zbus_names 4.3.5 via rfd/ashpd (Linux portal); unmaintained only, no vulnerability." },
+    { id = "RUSTSEC-2026-0372", reason = "Transitive zvariant_derive 5.15.1 via rfd/ashpd (Linux portal); unmaintained only, no vulnerability." },
+]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "CC0-1.0",
+    "BSL-1.0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
