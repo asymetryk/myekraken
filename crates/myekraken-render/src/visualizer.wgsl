@@ -84,8 +84,8 @@ struct WaveState {
 @group(2) @binding(1) var<storage, read> intensity_table: array<f32, 256>;
 @group(2) @binding(2) var<storage, read> state: WaveState;
 
-// Present pass bindings (group 1 alternate layout in separate entry point uses binding 1 as rgba8unorm + binding 2 as palette)
-@group(1) @binding(2) var output_rgba_tex: texture_storage_2d<rgba8unorm, write>;
+// Present pass bindings (group 1 alternate layout in separate entry point uses binding 2 as linear rgba16float + binding 3 as palette)
+@group(1) @binding(2) var output_rgba_tex: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(3) var<storage, read> palette: array<vec4<f32>, 256>;
 
 fn sample_field(tex: texture_2d<f32>, uv: vec2<f32>, retro: bool) -> f32 {
@@ -900,6 +900,13 @@ fn wave_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
     textureStore(output_scalar_tex, p, vec4<f32>(value, 0.0, 0.0, 1.0));
 }
 
+fn linear_from_srgb(srgb: vec3<f32>) -> vec3<f32> {
+    let cutoff = srgb < vec3<f32>(0.04045);
+    let lower = srgb / vec3<f32>(12.92);
+    let higher = pow((srgb + vec3<f32>(0.055)) / vec3<f32>(1.055), vec3<f32>(2.4));
+    return select(higher, lower, cutoff);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn present_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(output_rgba_tex);
@@ -945,5 +952,8 @@ fn present_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
         vec3<f32>(0.0),
         vec3<f32>(1.0)
     );
-    textureStore(output_rgba_tex, p, vec4<f32>(lifted_rgb, base_rgba.a));
+    // Write linear RGB into Rgba16Float so egui-wgpu's `gamma_from_linear_rgba`
+    // reproduces exact sRGB palette colors with zero dark-shadow banding and zero
+    // D3D12 view_formats format-casting.
+    textureStore(output_rgba_tex, p, vec4<f32>(linear_from_srgb(lifted_rgb), base_rgba.a));
 }

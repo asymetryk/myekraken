@@ -138,7 +138,7 @@ impl GpuHarness {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        format: wgpu::TextureFormat::Rgba16Float,
                         view_dimension: wgpu::TextureViewDimension::D2,
                     },
                     count: None,
@@ -247,7 +247,7 @@ impl GpuHarness {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         })
@@ -298,9 +298,17 @@ impl GpuHarness {
     }
 
     fn read_rgba(&self, tex: &wgpu::Texture) -> Vec<[f32; 4]> {
+        fn srgb_from_linear(c: f32) -> f32 {
+            let c = c.clamp(0.0, 1.0);
+            if c < 0.0031308 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            }
+        }
         let w = tex.width();
         let h = tex.height();
-        let unpadded = w * 4;
+        let unpadded = w * 8;
         let padded = unpadded.div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -333,12 +341,13 @@ impl GpuHarness {
         let mut out = Vec::with_capacity((w * h) as usize);
         for row in 0..h {
             let row_bytes = &mapped[(row * padded) as usize..((row * padded) + unpadded) as usize];
-            for px in row_bytes.chunks_exact(4) {
+            let words: &[u16] = bytemuck::cast_slice(row_bytes);
+            for px in words.chunks_exact(4) {
                 out.push([
-                    px[0] as f32 / 255.0,
-                    px[1] as f32 / 255.0,
-                    px[2] as f32 / 255.0,
-                    px[3] as f32 / 255.0,
+                    srgb_from_linear(f16::from_bits(px[0]).to_f32()),
+                    srgb_from_linear(f16::from_bits(px[1]).to_f32()),
+                    srgb_from_linear(f16::from_bits(px[2]).to_f32()),
+                    f16::from_bits(px[3]).to_f32(),
                 ]);
             }
         }

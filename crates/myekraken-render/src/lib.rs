@@ -39,8 +39,7 @@ pub struct WgpuVisualizerRenderer {
     sim_textures: [wgpu::Texture; 3],
     sim_views: [wgpu::TextureView; 3],
     present_texture: wgpu::Texture,
-    present_storage_view: wgpu::TextureView,
-    present_display_view: wgpu::TextureView,
+    present_view: wgpu::TextureView,
 
     drawable_size: (u32, u32),
     sim_size: (u32, u32),
@@ -176,7 +175,7 @@ impl WgpuVisualizerRenderer {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        format: wgpu::TextureFormat::Rgba16Float,
                         view_dimension: wgpu::TextureViewDimension::D2,
                     },
                     count: None,
@@ -279,8 +278,7 @@ impl WgpuVisualizerRenderer {
         let dh = height.max(1);
         let sim_size = Self::simulation_dimensions(dw, dh, retro_grid);
         let (sim_textures, sim_views) = create_sim_textures(device, sim_size.0, sim_size.1);
-        let (present_texture, present_storage_view, present_display_view) =
-            create_present_texture(device, dw, dh);
+        let (present_texture, present_view) = create_present_texture(device, dw, dh);
 
         let renderer = Self {
             translate_pipeline,
@@ -301,8 +299,7 @@ impl WgpuVisualizerRenderer {
             sim_textures,
             sim_views,
             present_texture,
-            present_storage_view,
-            present_display_view,
+            present_view,
             drawable_size: (dw, dh),
             sim_size,
             current_retro_grid: retro_grid,
@@ -323,10 +320,11 @@ impl WgpuVisualizerRenderer {
         renderer
     }
 
-    /// Returns an `Rgba8UnormSrgb` view of the present texture so `egui-wgpu`'s
-    /// sRGB-expecting fragment shader reproduces raw palette colors without a double-gamma lift.
+    /// Returns a linear `Rgba16Float` view of the present texture so `egui-wgpu`'s
+    /// `gamma_from_linear_rgba` fragment shader reproduces exact sRGB palette colors
+    /// across Metal, Direct3D 12, and Vulkan without `view_formats` format-casting.
     pub fn present_view(&self) -> &wgpu::TextureView {
-        &self.present_display_view
+        &self.present_view
     }
 
     pub fn present_texture(&self) -> &wgpu::Texture {
@@ -350,10 +348,9 @@ impl WgpuVisualizerRenderer {
         let dh = height.max(1);
         let mut present_recreated = false;
         if (dw, dh) != self.drawable_size {
-            let (tex, storage_view, display_view) = create_present_texture(device, dw, dh);
+            let (tex, view) = create_present_texture(device, dw, dh);
             self.present_texture = tex;
-            self.present_storage_view = storage_view;
-            self.present_display_view = display_view;
+            self.present_view = view;
             self.drawable_size = (dw, dh);
             present_recreated = true;
         }
@@ -508,7 +505,7 @@ impl WgpuVisualizerRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&self.present_storage_view),
+                    resource: wgpu::BindingResource::TextureView(&self.present_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -685,7 +682,7 @@ fn create_present_texture(
     device: &wgpu::Device,
     width: u32,
     height: u32,
-) -> (wgpu::Texture, wgpu::TextureView, wgpu::TextureView) {
+) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("present_rgba_tex"),
         size: wgpu::Extent3d {
@@ -696,25 +693,17 @@ fn create_present_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format: wgpu::TextureFormat::Rgba16Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::STORAGE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+        view_formats: &[],
     });
-    let storage_view = tex.create_view(&wgpu::TextureViewDescriptor {
-        label: Some("present_storage_view"),
-        format: Some(wgpu::TextureFormat::Rgba8Unorm),
-        usage: Some(wgpu::TextureUsages::STORAGE_BINDING),
+    let view = tex.create_view(&wgpu::TextureViewDescriptor {
+        label: Some("present_rgba_view"),
         ..Default::default()
     });
-    let display_view = tex.create_view(&wgpu::TextureViewDescriptor {
-        label: Some("present_display_srgb_view"),
-        format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
-        usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
-        ..Default::default()
-    });
-    (tex, storage_view, display_view)
+    (tex, view)
 }
 
 fn dispatch_2d(
