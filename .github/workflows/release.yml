@@ -2,7 +2,7 @@ name: Release Build
 
 on:
   push:
-    branches: [main, rust-wgpu]
+    branches: [main]
   workflow_dispatch:
     inputs:
       draft:
