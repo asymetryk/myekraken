@@ -13,6 +13,7 @@ pub struct WaveSimulationState {
     zippy_left: [f32; 2],
     zippy_right: [f32; 2],
     sim_seconds: f32,
+    last_lightning_crackle_time: f32,
     last_pyro_launch_time: f32,
     last_warp_launch_time: f32,
     next_pyro_slot: usize,
@@ -37,7 +38,8 @@ impl WaveSimulationState {
 
         for i in 0..SHADER_LIGHTNING_POINTS {
             let t = (i as f32) / ((SHADER_LIGHTNING_POINTS - 1) as f32);
-            state.lightning_points[i] = [0.04 + t * 0.92, 0.5, 0.5, 0.0];
+            let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+            state.lightning_points[i] = [0.04 + t * 0.92, 0.5, 0.5, side * 0.45];
         }
         for i in 0..8 {
             let fade = 1.0 - (i as f32) / 8.0;
@@ -56,6 +58,7 @@ impl WaveSimulationState {
             zippy_left: [0.45, 0.48],
             zippy_right: [0.55, 0.52],
             sim_seconds: 0.0,
+            last_lightning_crackle_time: 0.0,
             last_pyro_launch_time: -10.0,
             last_warp_launch_time: -10.0,
             next_pyro_slot: 0,
@@ -102,7 +105,7 @@ impl WaveSimulationState {
         self.previous_transient = features.transient;
 
         self.step_scan_sweep(dt, &features, parameters);
-        self.step_lightning(dt, waveform, &features, parameters, influence);
+        self.step_lightning(dt, beat_edge, waveform, &features, parameters, influence);
         self.step_fire_flies(dt, waveform, &features, parameters, influence);
         self.step_zippy(dt, waveform, &features, parameters, influence);
         self.step_pyro(dt, beat_edge, &features, parameters);
@@ -125,6 +128,7 @@ impl WaveSimulationState {
     fn step_lightning(
         &mut self,
         dt: f32,
+        beat_edge: bool,
         waveform: &StereoWaveformFrame,
         features: &AudioFeatureFrame,
         parameters: &VisualParameters,
@@ -132,7 +136,7 @@ impl WaveSimulationState {
     ) {
         let count = SHADER_LIGHTNING_POINTS;
         let audio_drive = features.rms * 0.7 + features.transient * 1.1 + features.peak * 0.5;
-        let energy = audio_drive.max(0.06);
+        let energy = audio_drive.max(0.08);
         let drift = (waveform.left_sample(0) - waveform.right_sample(0)) * 0.24 * influence;
         let anchor_blend = (dt * 6.0).min(1.0);
         self.lightning_anchor_y = clamp_unit(
@@ -142,9 +146,23 @@ impl WaveSimulationState {
         );
         self.shader_state.lightning_phase = self.sim_seconds * 4.8;
 
+        // Advance discrete crackle epoch on beat edges or periodic snap ticks so jagged
+        // kinks and forked branches re-strike crisply instead of sliding like a smooth wave.
+        let crackle_interval = (0.11 - features.treble * 0.04 - features.transient * 0.03).max(0.045);
+        let crackle_snap = beat_edge
+            || (self.sim_seconds - self.last_lightning_crackle_time) >= crackle_interval;
+        if crackle_snap {
+            self.last_lightning_crackle_time = self.sim_seconds;
+            self.shader_state.reserved0 = (self.shader_state.reserved0 + 1.0) % 4096.0;
+        }
+
         let spread =
-            0.02 + parameters.warp * 0.10 + features.transient * 0.22 + features.bass * 0.12;
-        let point_blend = (1.0 - (-dt * 30.0).exp()).min(1.0);
+            0.035 + parameters.warp * 0.12 + features.transient * 0.26 + features.bass * 0.14;
+        let point_blend = if crackle_snap {
+            (1.0 - (-dt * 48.0).exp()).min(1.0).max(0.45)
+        } else {
+            (1.0 - (-dt * 28.0).exp()).min(1.0)
+        };
         let anchor_y = self.lightning_anchor_y;
         let mut y = anchor_y;
 
@@ -155,21 +173,37 @@ impl WaveSimulationState {
             let prev_idx = sample_idx.saturating_sub(4);
             let diff_l = (waveform.left_sample(sample_idx) - waveform.left_sample(prev_idx)) * influence;
             let diff_r = (waveform.right_sample(sample_idx) - waveform.right_sample(prev_idx)) * influence;
-            let jitter = (self.rng.unit() - 0.5) * spread * (0.15 + energy);
-            let audio_kick = (diff_l - diff_r * 0.6) * (0.48 + parameters.intensity * 0.28);
+            let jitter = (self.rng.unit() - 0.5) * spread * (0.22 + energy);
+            let audio_kick = (diff_l - diff_r * 0.6) * (0.52 + parameters.intensity * 0.30);
             y = clamp_unit(y + audio_kick + jitter, 0.06, 0.94);
-            let edge_pull = (t - 0.5).abs() * 0.30;
+            let edge_pull = (t - 0.5).abs() * 0.28;
             y = y * (1.0 - edge_pull) + anchor_y * edge_pull;
             let x = clamp_unit(0.04 + t * 0.92 + diff_r * 0.04, 0.02, 0.98);
             let brightness =
-                (0.12 + diff_l.abs() * 0.95 + features.transient * 0.70 + features.rms * 0.35)
+                (0.16 + diff_l.abs() * 0.95 + features.transient * 0.70 + features.rms * 0.35)
                     .min(1.0);
             let cur = self.shader_state.lightning_points[i];
+
+            // Store signed per-node variation/branch energy in `.w` ([-1.0, +1.0]):
+            // sign chooses fork side above/below the trunk; magnitude drives trunk swell and branch reach.
+            let branch_w = if crackle_snap || cur[3].abs() < 0.05 {
+                let side = if self.rng.unit() > 0.5 { 1.0 } else { -1.0 };
+                let mag = (0.22
+                    + self.rng.unit() * 0.48
+                    + diff_l.abs() * 0.55
+                    + features.transient * 0.35
+                    + features.treble * 0.25)
+                    .min(1.0);
+                side * mag
+            } else {
+                cur[3]
+            };
+
             self.shader_state.lightning_points[i] = [
                 cur[0] + (x - cur[0]) * point_blend,
                 cur[1] + (y - cur[1]) * point_blend,
                 cur[2] + (brightness - cur[2]) * point_blend,
-                0.0,
+                branch_w,
             ];
         }
     }

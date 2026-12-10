@@ -1,4 +1,6 @@
-use myekraken_audio::{AppStatus, AudioCoordinator, AudioSourceDescriptor, SavedFileStore};
+use myekraken_audio::{
+    AppStatus, AudioCoordinator, AudioSourceDescriptor, DiscoveredSources, SavedFileStore,
+};
 use myekraken_core::RealtimeAudioHub;
 use std::f32::consts::TAU;
 use std::fs::{self, File};
@@ -115,4 +117,69 @@ fn audio_coordinator_handles_missing_file_and_live_wav_playback_reset() {
             "Stopping coordinator must invalidate waveform snapshots"
         );
     }
+}
+
+#[test]
+fn preferred_system_audio_selects_native_then_loopback_then_default() {
+    let mic = AudioSourceDescriptor::InputDevice {
+        name: "Built-in Microphone".into(),
+    };
+    let monitor = AudioSourceDescriptor::InputDevice {
+        name: "Monitor of Built-in Audio Analog Stereo".into(),
+    };
+    let sys = AudioSourceDescriptor::SystemAudio {
+        display_id: 1,
+        name: "System Audio (Display 1)".into(),
+    };
+
+    // Native system audio always wins when present.
+    let mac_sources = DiscoveredSources {
+        inputs: vec![mic.clone(), monitor.clone()],
+        system: vec![sys.clone()],
+        screen_capture_authorized: true,
+        ..DiscoveredSources::default()
+    };
+    assert_eq!(
+        mac_sources.preferred_system_audio_with_fallback(false, None),
+        Some(sys.clone())
+    );
+    assert_eq!(
+        mac_sources.preferred_system_audio_with_fallback(true, Some("Built-in Microphone")),
+        Some(sys)
+    );
+
+    // Without native system audio and no input fallback (macOS unauthorized), returns None.
+    let unauth = DiscoveredSources {
+        inputs: vec![mic.clone()],
+        screen_capture_authorized: false,
+        ..DiscoveredSources::default()
+    };
+    assert_eq!(unauth.preferred_system_audio_with_fallback(false, None), None);
+
+    // On Windows/Linux, loopback/monitor input beats plain microphone.
+    let linux_sources = DiscoveredSources {
+        inputs: vec![mic.clone(), monitor.clone()],
+        screen_capture_authorized: true,
+        ..DiscoveredSources::default()
+    };
+    assert_eq!(
+        linux_sources.preferred_system_audio_with_fallback(true, Some("Built-in Microphone")),
+        Some(monitor)
+    );
+
+    // Without loopback, falls back to OS default input device.
+    let mic_only = DiscoveredSources {
+        inputs: vec![
+            AudioSourceDescriptor::InputDevice {
+                name: "Alpha Mic".into(),
+            },
+            mic.clone(),
+        ],
+        screen_capture_authorized: true,
+        ..DiscoveredSources::default()
+    };
+    assert_eq!(
+        mic_only.preferred_system_audio_with_fallback(true, Some("Built-in Microphone")),
+        Some(mic)
+    );
 }

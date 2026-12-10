@@ -194,6 +194,63 @@ pub struct DiscoveredSources {
     pub screen_capture_authorized: bool,
 }
 
+impl DiscoveredSources {
+    /// Selects the preferred system-audio capture source for the current OS:
+    /// 1. Native OS system-audio loopback (`discovered.system`, e.g., macOS ScreenCaptureKit).
+    /// 2. On Windows/Linux, a known OS loopback/monitor input device (e.g., Stereo Mix,
+    ///    PipeWire/PulseAudio Monitor, VB-Cable), falling back to the OS default input device.
+    pub fn preferred_system_audio(&self) -> Option<AudioSourceDescriptor> {
+        #[cfg(target_os = "macos")]
+        {
+            self.preferred_system_audio_with_fallback(false, None)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let default_name = cpal_input::default_input_device_name();
+            self.preferred_system_audio_with_fallback(true, default_name.as_deref())
+        }
+    }
+
+    /// Deterministic selection logic for startup system audio (exposed for cross-platform testing).
+    pub fn preferred_system_audio_with_fallback(
+        &self,
+        allow_input_fallback: bool,
+        default_input_name: Option<&str>,
+    ) -> Option<AudioSourceDescriptor> {
+        if let Some(sys) = self.system.first() {
+            return Some(sys.clone());
+        }
+        if !allow_input_fallback {
+            return None;
+        }
+        const LOOPBACK_HINTS: &[&str] = &[
+            "stereo mix",
+            "what u hear",
+            "wave out",
+            "loopback",
+            "cable output",
+            "voicemeeter",
+            "monitor",
+        ];
+        if let Some(loopback) = self.inputs.iter().find(|dev| {
+            let lower = dev.display_name().to_lowercase();
+            LOOPBACK_HINTS.iter().any(|hint| lower.contains(hint))
+        }) {
+            return Some(loopback.clone());
+        }
+        if let Some(default_name) = default_input_name {
+            if let Some(found) = self
+                .inputs
+                .iter()
+                .find(|dev| dev.display_name() == default_name)
+            {
+                return Some(found.clone());
+            }
+        }
+        self.inputs.first().cloned()
+    }
+}
+
 pub fn discover_sources(file_store: &SavedFileStore) -> DiscoveredSources {
     let inputs = cpal_input::list_input_devices();
     let files = file_store.all_descriptors();

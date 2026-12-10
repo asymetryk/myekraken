@@ -120,10 +120,12 @@ MyeKraken supports audio capture from the **Audio Source** panel in the inspecto
 ### Global Shortcuts
 | Shortcut (macOS) | Shortcut (Windows / Linux) | Action |
 |---|---|---|
-| `⌥⌘I` | `Ctrl+Alt+I` | Toggle Inspector Controls |
-| `⌥⌘D` | `Ctrl+Alt+D` | Toggle Floating Diagnostics HUD |
+| `⌘I` | `Ctrl+I` | Toggle Inspector (and Advanced Parameters if open) |
+| `⌘D` | `Ctrl+D` | Toggle Floating Diagnostics HUD |
+| `⌘,` | `Ctrl+,` | Toggle Advanced Parameters Panel |
+| `⌘1` | `Ctrl+1` | Toggle Audio Start / Stop |
 | `⌘F` (or `F11`) | `Ctrl+F` (or `F11`) | Toggle Full Screen |
-| `⌘R` | `Ctrl+R` | Randomize Unlocked Fields |
+| `⌘R` | `Ctrl+R` | Randomize Unlocked Main Effects |
 
 ### Live Canvas Shortcuts (When not editing text)
 | Key | Action |
@@ -135,6 +137,9 @@ MyeKraken supports audio capture from the **Audio Source** panel in the inspecto
 | `t` | Next Intensity Table |
 | `d` | Next Display Transform |
 | `s` | Toggle Palette Modulation |
+| `o` | Toggle Classic Overwrite |
+| `c` | Toggle Classic 320×200 Grid |
+| `b` | Toggle Bottom Quick-Action Buttons |
 | `L` | Toggle Lock (unlocking triggers a fresh random combination) |
 | `Space` | Randomize unlocked fields |
 

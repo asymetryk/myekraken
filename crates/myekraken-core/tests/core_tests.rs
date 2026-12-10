@@ -288,6 +288,69 @@ fn preset_migration_determinism_locks_and_store_crud() {
     locked.locked_fields = PresetField::ALL.iter().copied().collect();
     assert_eq!(locked, PresetRandomizer::mutate(&locked, 99));
 
+    // Randomizer must only mutate main effect parameters and never alter
+    // advanced tuning parameters or classic mode toggles.
+    let mut custom_tuning = fallback.clone();
+    custom_tuning.parameters = VisualParameters {
+        intensity: 0.73,
+        warp: 0.29,
+        rotation: 0.61,
+        diffusion: 0.44,
+        decay: 0.82,
+        symmetry: 0.37,
+        center_x: 0.25,
+        center_y: 0.75,
+        audio_influence: 0.65,
+        speed: 0.33,
+        gamma: 1.35,
+    };
+    custom_tuning.overwrite_seeding = true;
+    custom_tuning.retro_grid = true;
+    let mut saw_effect_change = false;
+    for seed in 1..=100u64 {
+        let mutated = PresetRandomizer::mutate(&custom_tuning, seed);
+        assert_eq!(mutated.parameters, custom_tuning.parameters);
+        assert_eq!(mutated.overwrite_seeding, custom_tuning.overwrite_seeding);
+        assert_eq!(mutated.retro_grid, custom_tuning.retro_grid);
+        let changed_count = [
+            mutated.wave_effect != custom_tuning.wave_effect,
+            mutated.feedback_effect != custom_tuning.feedback_effect,
+            mutated.translation_map != custom_tuning.translation_map,
+            mutated.display_transform != custom_tuning.display_transform,
+            mutated.color_table != custom_tuning.color_table,
+            mutated.palette != custom_tuning.palette,
+            mutated.palette_modulation != custom_tuning.palette_modulation,
+        ]
+        .into_iter()
+        .filter(|&c| c)
+        .count();
+        assert_eq!(
+            changed_count, 2,
+            "Every mutation with unlocked main fields should visibly change 2 fields"
+        );
+        saw_effect_change = true;
+    }
+    assert!(saw_effect_change);
+
+    // Entropy seeding must produce distinct seeds across calls.
+    let seeds: HashSet<u64> = (0..8).map(|_| SplitMix64::random_seed()).collect();
+    assert!(seeds.len() > 1, "random_seed() should draw fresh OS entropy");
+
+    // Locking only the 7 main effect fields prevents all randomization.
+    let mut main_locked = custom_tuning.clone();
+    main_locked.locked_fields = [
+        PresetField::WaveEffect,
+        PresetField::FeedbackEffect,
+        PresetField::TranslationMap,
+        PresetField::DisplayTransform,
+        PresetField::ColorTable,
+        PresetField::Palette,
+        PresetField::PaletteModulation,
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(main_locked, PresetRandomizer::mutate(&main_locked, 12345));
+
     // Future schema version rejected.
     let bad = r#"{"schemaVersion":99,"id":"11111111-1111-4111-8111-111111111101","name":"X","waveEffect":"waveform","feedbackEffect":"flameUp","displayTransform":"upwards","colorTable":"identity","palette":"fire"}"#;
     assert!(serde_json::from_str::<VisualPreset>(bad).is_err());
@@ -330,15 +393,51 @@ fn preset_migration_determinism_locks_and_store_crud() {
 }
 
 #[test]
-fn automatic_selection_controller_debounce_and_lock() {
+fn automatic_selection_controller_silence_to_new_song_and_lock() {
     let mut ctrl = AutomaticSelectionController::default();
-    let mut seed = 7u64;
-    let quiet = AudioFeatureFrame::zero();
-    assert!(!ctrl.update(0, &quiet, true, &mut seed));
-    assert!(!ctrl.update(0, &quiet, false, &mut seed));
-    let mut beat = quiet;
-    beat.transient = 0.7;
-    assert!(!ctrl.update(1, &beat, false, &mut seed));
-    assert!(!ctrl.update(2, &beat, false, &mut seed));
-    assert!(ctrl.update(2000, &quiet, false, &mut seed));
+    let threshold = 2.0_f32;
+    let mut seq = 1u64;
+    let mut next_frame = |rms: f32, peak: f32| {
+        seq += 1;
+        let mut f = AudioFeatureFrame::zero();
+        f.sequence = seq;
+        f.rms = rms;
+        f.peak = peak;
+        f
+    };
+
+    // 1. Extended initial silence before any song plays must NOT arm or trigger.
+    for _ in 0..30 {
+        assert!(!ctrl.update(0.1, &next_frame(0.0, 0.0), false, threshold));
+    }
+    assert!(!ctrl.is_armed());
+
+    // 2. Song 1 begins playing — should not trigger on the first song.
+    assert!(!ctrl.update(0.1, &next_frame(0.35, 0.55), false, threshold));
+    assert!(!ctrl.is_armed());
+
+    // 3. Brief mid-song pause (1.0s < 2.0s threshold) must NOT arm or trigger.
+    for _ in 0..10 {
+        assert!(!ctrl.update(0.1, &next_frame(0.0, 0.0), false, threshold));
+    }
+    assert!(!ctrl.is_armed());
+    assert!(!ctrl.update(0.1, &next_frame(0.30, 0.45), false, threshold));
+
+    // 4. Track ends -> 2.5s of silence arms, but does NOT fire while still silent.
+    for _ in 0..25 {
+        assert!(!ctrl.update(0.1, &next_frame(0.0, 0.0), false, threshold));
+    }
+    assert!(ctrl.is_armed());
+
+    // 5. Song 2 starts -> triggers once on first audible frame, then disarms.
+    assert!(ctrl.update(0.1, &next_frame(0.28, 0.48), false, threshold));
+    assert!(!ctrl.is_armed());
+    assert!(!ctrl.update(0.1, &next_frame(0.40, 0.60), false, threshold));
+
+    // 6. Locked state prevents arming and triggering.
+    for _ in 0..25 {
+        assert!(!ctrl.update(0.1, &next_frame(0.0, 0.0), true, threshold));
+    }
+    assert!(!ctrl.is_armed());
+    assert!(!ctrl.update(0.1, &next_frame(0.40, 0.60), true, threshold));
 }

@@ -68,15 +68,18 @@ struct MyeKrakenApp {
     preset_store: PresetStore,
     selected_preset: VisualPreset,
     auto_controller: AutomaticSelectionController,
-    random_seed: u64,
-    auto_cycle_enabled: bool,
+    rng: SplitMix64,
+    silence_gap_secs: f32,
+    change_on_new_song: bool,
     is_locked: bool,
 
     visualizer: WgpuVisualizerRenderer,
     canvas_tex_id: egui::TextureId,
 
     inspector_visible: bool,
+    advanced_visible: bool,
     diagnostics_visible: bool,
+    buttons_visible: bool,
     is_fullscreen: bool,
     was_focused: bool,
 
@@ -116,23 +119,28 @@ impl MyeKrakenApp {
         );
 
         let now = Instant::now();
-        Self {
+        let initial_source = discovered.preferred_system_audio();
+        let rng = SplitMix64::from_entropy();
+        let mut app = Self {
             audio_hub,
             analyzer,
             coordinator: AudioCoordinator::new(),
             file_store,
             discovered,
-            selected_source: None,
+            selected_source: initial_source,
             preset_store,
             selected_preset,
             auto_controller: AutomaticSelectionController::default(),
-            random_seed: 0xC740_6A53_BEEF_1234,
-            auto_cycle_enabled: false,
+            rng,
+            silence_gap_secs: AutomaticSelectionController::DEFAULT_SILENCE_THRESHOLD_SECS,
+            change_on_new_song: false,
             is_locked: false,
             visualizer,
             canvas_tex_id,
-            inspector_visible: true,
-            diagnostics_visible: true,
+            inspector_visible: false,
+            advanced_visible: false,
+            diagnostics_visible: false,
+            buttons_visible: false,
             is_fullscreen: false,
             was_focused: true,
             last_frame_time: now,
@@ -141,7 +149,11 @@ impl MyeKrakenApp {
             analyzer_metrics: AudioAnalyzerMetrics::default(),
             renderer_metrics: RendererMetrics::default(),
             toast_msg: None,
+        };
+        if app.selected_source.is_some() {
+            app.start_selected_source();
         }
+        app
     }
 
     fn toast(&mut self, msg: impl Into<String>) {
@@ -169,8 +181,33 @@ impl MyeKrakenApp {
         self.coordinator.stop(self.audio_hub.as_ref());
         self.analyzer
             .reset(self.audio_hub.current_discontinuity_sequence());
+        self.auto_controller.reset();
         self.latest_features = AudioFeatureFrame::zero();
         self.analyzer_metrics = self.analyzer.latest_metrics();
+    }
+
+    fn toggle_audio(&mut self) {
+        if matches!(
+            self.coordinator.status(),
+            AppStatus::Running | AppStatus::RequestingPermission
+        ) {
+            self.stop_audio();
+            self.toast("Audio stopped");
+        } else {
+            if self.selected_source.is_none() {
+                self.refresh_sources();
+                self.selected_source = self.discovered.preferred_system_audio();
+            }
+            if let Some(src) = &self.selected_source {
+                let name = src.display_name();
+                self.start_selected_source();
+                if self.coordinator.status() == AppStatus::Running {
+                    self.toast(format!("Audio started: {name}"));
+                }
+            } else {
+                self.toast("No audio source available");
+            }
+        }
     }
 
     fn import_audio_file(&mut self) {
@@ -186,9 +223,8 @@ impl MyeKrakenApp {
     }
 
     fn randomize_preset(&mut self) {
-        let mut rng = SplitMix64::new(self.random_seed);
-        self.random_seed = rng.next_u64();
-        self.selected_preset = PresetRandomizer::mutate(&self.selected_preset, self.random_seed);
+        let seed = self.rng.next_u64();
+        self.selected_preset = PresetRandomizer::mutate(&self.selected_preset, seed);
     }
 
     fn toggle_lock(&mut self) {
@@ -210,20 +246,29 @@ impl MyeKrakenApp {
         }
         let mut toggle_fullscreen = false;
         ctx.input(|i| {
-            // Modifier shortcuts (Cmd on macOS, Ctrl on Windows/Linux)
-            if i.modifiers.command && i.modifiers.alt && i.key_pressed(egui::Key::I) {
+            // Modifier shortcuts (Cmd on macOS, Ctrl on Windows/Linux — egui maps
+            // `modifiers.command` to Cmd on macOS and Ctrl on Windows/Linux).
+            let cmd_only = i.modifiers.command && !i.modifiers.alt && !i.modifiers.shift;
+            if cmd_only && i.key_pressed(egui::Key::I) {
                 self.inspector_visible = !self.inspector_visible;
             }
-            if i.modifiers.command && i.modifiers.alt && i.key_pressed(egui::Key::D) {
+            if cmd_only && i.key_pressed(egui::Key::D) {
                 self.diagnostics_visible = !self.diagnostics_visible;
             }
-            if i.modifiers.command && !i.modifiers.alt && i.key_pressed(egui::Key::R) {
+            if cmd_only && i.key_pressed(egui::Key::Comma) {
+                self.advanced_visible = !self.advanced_visible;
+                if self.advanced_visible {
+                    self.inspector_visible = true;
+                }
+            }
+            if cmd_only && i.key_pressed(egui::Key::Num1) {
+                self.toggle_audio();
+            }
+            if cmd_only && i.key_pressed(egui::Key::R) {
                 self.randomize_preset();
                 self.toast("Randomized preset");
             }
-            if (i.modifiers.command && !i.modifiers.alt && i.key_pressed(egui::Key::F))
-                || i.key_pressed(egui::Key::F11)
-            {
+            if (cmd_only && i.key_pressed(egui::Key::F)) || i.key_pressed(egui::Key::F11) {
                 toggle_fullscreen = true;
             }
 
@@ -271,6 +316,37 @@ impl MyeKrakenApp {
                             "Off"
                         }
                     ));
+                }
+                if i.key_pressed(egui::Key::O) {
+                    self.selected_preset.overwrite_seeding =
+                        !self.selected_preset.overwrite_seeding;
+                    self.toast(format!(
+                        "Classic Overwrite: {}",
+                        if self.selected_preset.overwrite_seeding {
+                            "On"
+                        } else {
+                            "Off"
+                        }
+                    ));
+                }
+                if i.key_pressed(egui::Key::C) {
+                    self.selected_preset.retro_grid = !self.selected_preset.retro_grid;
+                    self.toast(format!(
+                        "Classic 320×200 Grid: {}",
+                        if self.selected_preset.retro_grid {
+                            "On"
+                        } else {
+                            "Off"
+                        }
+                    ));
+                }
+                if i.key_pressed(egui::Key::B) {
+                    self.buttons_visible = !self.buttons_visible;
+                    self.toast(if self.buttons_visible {
+                        "Buttons: Shown"
+                    } else {
+                        "Buttons: Hidden"
+                    });
                 }
                 if i.key_pressed(egui::Key::L) {
                     self.toggle_lock();
@@ -401,16 +477,22 @@ impl MyeKrakenApp {
 
     fn draw_bottom_bar(&mut self, ctx: &egui::Context, rect: egui::Rect) {
         let mut want_fullscreen = false;
+        #[cfg(target_os = "macos")]
+        let (inspector_hint, diag_hint, fs_hint) = ("⌘I", "⌘D", "⌘F / F11");
+        #[cfg(not(target_os = "macos"))]
+        let (inspector_hint, diag_hint, fs_hint) = ("Ctrl+I", "Ctrl+D", "Ctrl+F / F11");
+
         egui::Area::new(egui::Id::new("bottom_controls"))
             .fixed_pos(egui::pos2(16.0, rect.bottom() - 42.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui
                         .button(if self.inspector_visible {
-                            "Hide Controls"
+                            "Hide Inspector"
                         } else {
-                            "Show Controls"
+                            "Show Inspector"
                         })
+                        .on_hover_text(format!("Toggle Inspector ({inspector_hint})"))
                         .clicked()
                     {
                         self.inspector_visible = !self.inspector_visible;
@@ -421,11 +503,16 @@ impl MyeKrakenApp {
                         } else {
                             "Diagnostics"
                         })
+                        .on_hover_text(format!("Toggle diagnostics overlay ({diag_hint})"))
                         .clicked()
                     {
                         self.diagnostics_visible = !self.diagnostics_visible;
                     }
-                    if ui.button("Full Screen").clicked() {
+                    if ui
+                        .button("Full Screen")
+                        .on_hover_text(format!("Toggle full screen ({fs_hint})"))
+                        .clicked()
+                    {
                         want_fullscreen = true;
                     }
                 });
@@ -457,7 +544,8 @@ impl MyeKrakenApp {
                         ui.set_max_height((rect.height() - margin * 2.0 - 28.0).max(200.0));
 
                         egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
+                            .id_salt("inspector_scroll")
+                            .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 // Header
                                 ui.horizontal(|ui| {
@@ -573,6 +661,11 @@ impl MyeKrakenApp {
                                     });
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
+                                    #[cfg(target_os = "macos")]
+                                    let audio_toggle_hint = "⌘1";
+                                    #[cfg(not(target_os = "macos"))]
+                                    let audio_toggle_hint = "Ctrl+1";
+
                                     let is_running = self.coordinator.status() == AppStatus::Running;
                                     if ui
                                         .add_enabled(
@@ -583,6 +676,9 @@ impl MyeKrakenApp {
                                                 "Start"
                                             }),
                                         )
+                                        .on_hover_text(format!(
+                                            "Start or restart audio capture (Toggle Start/Stop: {audio_toggle_hint})"
+                                        ))
                                         .clicked()
                                     {
                                         self.start_selected_source();
@@ -592,6 +688,9 @@ impl MyeKrakenApp {
                                             self.coordinator.status() != AppStatus::Idle,
                                             egui::Button::new("Stop"),
                                         )
+                                        .on_hover_text(format!(
+                                            "Stop audio capture (Toggle Start/Stop: {audio_toggle_hint})"
+                                        ))
                                         .clicked()
                                     {
                                         self.stop_audio();
@@ -699,9 +798,21 @@ impl MyeKrakenApp {
                                 ui.strong("Auto-Selection");
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
-                                    ui.checkbox(&mut self.auto_cycle_enabled, "Auto-Cycle");
+                                    let prev_new_song = self.change_on_new_song;
+                                    ui.checkbox(
+                                        &mut self.change_on_new_song,
+                                        "Change on New Song",
+                                    )
+                                    .on_hover_text(
+                                        "Watches for silence between tracks, then automatically randomizes unlocked main effects when the next song begins. Adjust Silence Gap in Advanced Parameters.",
+                                    );
+                                    if !prev_new_song && self.change_on_new_song {
+                                        self.auto_controller.reset();
+                                    }
                                     let prev_lock = self.is_locked;
-                                    ui.checkbox(&mut self.is_locked, "Lock");
+                                    ui.checkbox(&mut self.is_locked, "Lock").on_hover_text(
+                                        "Lock prevents Change on New Song from switching effects; unlocking triggers a fresh random look.",
+                                    );
                                     if prev_lock && !self.is_locked {
                                         self.randomize_preset();
                                     }
@@ -725,6 +836,7 @@ impl MyeKrakenApp {
                                 enum_combo_row(
                                     ui,
                                     "Wave",
+                                    "Audio-reactive shape seeded into the heat field each frame (waveforms, spikes, lightning, fireflies, fireworks, or expanding rings).",
                                     PresetField::WaveEffect,
                                     WaveEffect::ALL,
                                     &mut self.selected_preset.wave_effect,
@@ -737,6 +849,7 @@ impl MyeKrakenApp {
                                 enum_combo_row(
                                     ui,
                                     "Feedback",
+                                    "How the persistent heat field moves, curls, diffuses, and cools between frames to create flames, ripples, oil sheen, or chrome trails.",
                                     PresetField::FeedbackEffect,
                                     FeedbackEffect::ALL,
                                     &mut self.selected_preset.feedback_effect,
@@ -749,6 +862,7 @@ impl MyeKrakenApp {
                                 enum_combo_row(
                                     ui,
                                     "Translation",
+                                    "Optional spatial warp applied before feedback to swirl, zoom, orbit, tunnel, or ripple the field around the attractor center.",
                                     PresetField::TranslationMap,
                                     TranslationMap::ALL,
                                     &mut self.selected_preset.translation_map,
@@ -761,6 +875,7 @@ impl MyeKrakenApp {
                                 enum_combo_row(
                                     ui,
                                     "Display",
+                                    "Symmetry and orientation fold applied at presentation (up/down flips, horizontal or vertical splits, and 4-way or 8-fold kaleidoscopes).",
                                     PresetField::DisplayTransform,
                                     DisplayTransform::ALL,
                                     &mut self.selected_preset.display_transform,
@@ -773,6 +888,7 @@ impl MyeKrakenApp {
                                 enum_combo_row(
                                     ui,
                                     "Table",
+                                    "Seed-time intensity curve that remaps incoming wave brightness before compositing (e.g., inverting peaks to carve dark cores or pulsing harmonic bands).",
                                     PresetField::ColorTable,
                                     ColorTable::ALL,
                                     &mut self.selected_preset.color_table,
@@ -785,6 +901,7 @@ impl MyeKrakenApp {
                                 enum_combo_row(
                                     ui,
                                     "Palette",
+                                    "256-step color gradient mapping heat intensity from pure black (0) to peak energy (1).",
                                     PresetField::Palette,
                                     Palette::ALL,
                                     &mut self.selected_preset.palette,
@@ -799,6 +916,9 @@ impl MyeKrakenApp {
                                     ui.checkbox(
                                         &mut self.selected_preset.palette_modulation,
                                         "Palette Modulation",
+                                    )
+                                    .on_hover_text(
+                                        "Continuously shifts palette colors in time with audio flux, mids, and treble while keeping the black background locked.",
                                     );
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
@@ -827,95 +947,147 @@ impl MyeKrakenApp {
                                 .on_hover_text(
                                     "Run the feedback buffer on a crisp retro pixel grid with nearest-neighbor sampling and temporal dithering.",
                                 );
+
+                                if let Some(field) = lock_toggle {
+                                    self.toggle_field_lock(field);
+                                }
+
+                                ui.separator();
+                                #[cfg(target_os = "macos")]
+                                let adv_hint = "⌘,";
+                                #[cfg(not(target_os = "macos"))]
+                                let adv_hint = "Ctrl+,";
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), 24.0],
+                                        egui::Button::new("Advanced")
+                                            .selected(self.advanced_visible),
+                                    )
+                                    .on_hover_text(format!(
+                                        "Show or hide the Advanced Parameters tuning panel ({adv_hint})."
+                                    ))
+                                    .clicked()
+                                {
+                                    self.advanced_visible = !self.advanced_visible;
+                                }
+
+                                ui.separator();
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Canvas keys: w wave · f feedback · ! translate · p palette · t table · d display · s palette mod · o overwrite · c grid · b buttons · L lock · Space random",
+                                    )
+                                    .size(10.0)
+                                    .color(egui::Color32::from_gray(195)),
+                                );
+                            });
+                    });
+            });
+
+        if want_fullscreen {
+            self.is_fullscreen = !self.is_fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_fullscreen));
+        }
+    }
+
+    fn draw_advanced_panel(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        let main_width = 344.0;
+        let adv_width = 280.0;
+        let margin = 16.0;
+        let gap = 12.0;
+        let x = (rect.right() - main_width - margin - gap - adv_width).max(margin);
+
+        egui::Area::new(egui::Id::new("advanced_panel"))
+            .fixed_pos(egui::pos2(x, margin))
+            .show(ctx, |ui| {
+                egui::Frame::window(ui.style())
+                    .fill(egui::Color32::from_rgba_unmultiplied(20, 22, 30, 232))
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+                    ))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(egui::Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.set_width(adv_width - 28.0);
+                        ui.set_max_height((rect.height() - margin * 2.0 - 28.0).max(200.0));
+
+                        egui::ScrollArea::vertical()
+                            .id_salt("advanced_scroll")
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.strong("Advanced Parameters");
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .small_button("✕")
+                                                .on_hover_text("Close Advanced Parameters")
+                                                .clicked()
+                                            {
+                                                self.advanced_visible = false;
+                                            }
+                                        },
+                                    );
+                                });
                                 ui.separator();
 
-                                // Parameters
-                                ui.strong("Parameters");
-                                ui.add_space(4.0);
                                 let params = &mut self.selected_preset.parameters;
                                 param_slider(
                                     ui,
                                     "Animation Speed",
                                     &mut params.speed,
                                     |v| format!("{:.2}×", VisualParameters::speed_multiplier_for(v)),
-                                    None,
-                                    false,
-                                    &mut lock_toggle,
+                                    "Scales simulation speed (0.10×–2.00×) while compensating decay and diffusion so slow flames keep their height.",
                                 );
                                 param_slider(
                                     ui,
                                     "Audio Influence",
                                     &mut params.audio_influence,
                                     |v| format!("{:.0}%", v * 100.0),
-                                    None,
-                                    false,
-                                    &mut lock_toggle,
+                                    "Controls how strongly live audio drives wave amplitude, warp surges, and motion (0% calm ambient, 100% full dynamic range).",
                                 );
                                 param_slider(
                                     ui,
                                     "Intensity",
                                     &mut params.intensity,
                                     |v| format!("{v:.2}"),
-                                    Some(PresetField::Intensity),
-                                    self.selected_preset
-                                        .locked_fields
-                                        .contains(&PresetField::Intensity),
-                                    &mut lock_toggle,
+                                    "Brightness gain applied when seeding audio waves into the heat field.",
                                 );
                                 param_slider(
                                     ui,
                                     "Warp",
                                     &mut params.warp,
                                     |v| format!("{v:.2}"),
-                                    Some(PresetField::Warp),
-                                    self.selected_preset
-                                        .locked_fields
-                                        .contains(&PresetField::Warp),
-                                    &mut lock_toggle,
+                                    "Strength of feedback flow velocity and spatial translation distortion.",
                                 );
                                 param_slider(
                                     ui,
                                     "Rotation",
                                     &mut params.rotation,
                                     |v| format!("{v:.2}"),
-                                    Some(PresetField::Rotation),
-                                    self.selected_preset
-                                        .locked_fields
-                                        .contains(&PresetField::Rotation),
-                                    &mut lock_toggle,
+                                    "Rotates seeded waves around the attractor center and sets drift direction for directional feedback (such as Flame Side).",
                                 );
                                 param_slider(
                                     ui,
                                     "Diffusion",
                                     &mut params.diffusion,
                                     |v| format!("{v:.2}"),
-                                    Some(PresetField::Diffusion),
-                                    self.selected_preset
-                                        .locked_fields
-                                        .contains(&PresetField::Diffusion),
-                                    &mut lock_toggle,
+                                    "How much each pixel blends with neighbors during feedback—higher values produce softer, smokier plumes.",
                                 );
                                 param_slider(
                                     ui,
                                     "Decay",
                                     &mut params.decay,
                                     |v| format!("{v:.2}"),
-                                    Some(PresetField::Decay),
-                                    self.selected_preset
-                                        .locked_fields
-                                        .contains(&PresetField::Decay),
-                                    &mut lock_toggle,
+                                    "How long trails persist between frames—higher values keep flames and ripples alive longer.",
                                 );
                                 param_slider(
                                     ui,
                                     "Symmetry",
                                     &mut params.symmetry,
                                     |v| format!("{v:.2}"),
-                                    Some(PresetField::Symmetry),
-                                    self.selected_preset
-                                        .locked_fields
-                                        .contains(&PresetField::Symmetry),
-                                    &mut lock_toggle,
+                                    "Blends seeded wave coordinates toward 4-way mirror symmetry before compositing into the field.",
                                 );
 
                                 ui.separator();
@@ -944,18 +1116,14 @@ impl MyeKrakenApp {
                                     "Center X",
                                     &mut params.center_x,
                                     |v| format!("{:+.2}", v - 0.5),
-                                    None,
-                                    false,
-                                    &mut lock_toggle,
+                                    "Horizontal position of the attractor center used for translation warps and wave rotation.",
                                 );
                                 param_slider(
                                     ui,
                                     "Center Y",
                                     &mut params.center_y,
                                     |v| format!("{:+.2}", v - 0.5),
-                                    None,
-                                    false,
-                                    &mut lock_toggle,
+                                    "Vertical position of the attractor center used for translation warps and wave rotation.",
                                 );
 
                                 ui.separator();
@@ -987,25 +1155,46 @@ impl MyeKrakenApp {
                                     "Output RGB gamma curve (< 1.0 brighter luminous lift, 1.00 neutral, > 1.0 deeper contrast).",
                                 );
 
-                                if let Some(field) = lock_toggle {
-                                    self.toggle_field_lock(field);
-                                }
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.strong("Track Transition");
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let default_gap = AutomaticSelectionController::DEFAULT_SILENCE_THRESHOLD_SECS;
+                                            let is_default_gap =
+                                                (self.silence_gap_secs - default_gap).abs() < 0.05;
+                                            if ui
+                                                .add_enabled(
+                                                    !is_default_gap,
+                                                    egui::Button::new("Reset").small(),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.silence_gap_secs = default_gap;
+                                            }
+                                        },
+                                    );
+                                });
+                                ranged_slider(
+                                    ui,
+                                    "Silence Gap",
+                                    &mut self.silence_gap_secs,
+                                    0.5..=5.0,
+                                    |v| format!("{v:.1} s"),
+                                    "Minimum silence duration between songs before arming a visual change for the next track (default 2.0 s).",
+                                );
 
                                 ui.separator();
                                 ui.small(
                                     egui::RichText::new(
-                                        "Canvas keys: w wave · f feedback · ! translate · p palette · t table · d display · s cycle · L lock · Space random",
+                                        "Advanced tuning parameters are preserved when randomizing.",
                                     )
                                     .weak(),
                                 );
                             });
                     });
             });
-
-        if want_fullscreen {
-            self.is_fullscreen = !self.is_fullscreen;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_fullscreen));
-        }
     }
 }
 
@@ -1015,6 +1204,12 @@ impl eframe::App for MyeKrakenApp {
         let is_focused = ctx.input(|i| i.focused);
         if is_focused && !self.was_focused {
             self.refresh_sources();
+            if self.selected_source.is_none() && self.coordinator.status() == AppStatus::Idle {
+                if let Some(sys) = self.discovered.preferred_system_audio() {
+                    self.selected_source = Some(sys);
+                    self.start_selected_source();
+                }
+            }
         }
         self.was_focused = is_focused;
 
@@ -1075,18 +1270,16 @@ impl eframe::App for MyeKrakenApp {
             }
             self.renderer_metrics = self.visualizer.metrics();
 
-            if self.auto_cycle_enabled {
-                let mut seed = self.random_seed;
-                let should_mutate = self.auto_controller.update(
-                    self.renderer_metrics.frame,
+            if self.change_on_new_song
+                && self.auto_controller.update(
+                    dt,
                     &features,
                     self.is_locked,
-                    &mut seed,
-                );
-                self.random_seed = seed;
-                if should_mutate {
-                    self.randomize_preset();
-                }
+                    self.silence_gap_secs,
+                )
+            {
+                self.randomize_preset();
+                self.toast("New song — randomized effects");
             }
         }
 
@@ -1105,22 +1298,31 @@ impl eframe::App for MyeKrakenApp {
         if self.diagnostics_visible {
             self.draw_diagnostics_hud(ctx);
         }
-        self.draw_bottom_bar(ctx, full_rect);
+        if self.buttons_visible {
+            self.draw_bottom_bar(ctx, full_rect);
+        }
         if self.inspector_visible {
             self.draw_inspector(ctx, full_rect);
+            if self.advanced_visible {
+                self.draw_advanced_panel(ctx, full_rect);
+            }
         }
 
         if let Some((msg, when)) = &self.toast_msg {
             if when.elapsed().as_secs_f32() < 2.0 {
                 egui::Area::new(egui::Id::new("toast"))
                     .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 16.0))
+                    .interactable(false)
                     .show(ctx, |ui| {
                         egui::Frame::window(ui.style())
                             .fill(egui::Color32::from_rgba_unmultiplied(18, 22, 32, 220))
                             .corner_radius(egui::CornerRadius::same(8))
-                            .inner_margin(egui::Margin::symmetric(12, 6))
+                            .inner_margin(egui::Margin::symmetric(14, 7))
                             .show(ui, |ui| {
-                                ui.label(msg);
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(msg).size(13.0))
+                                        .extend(),
+                                );
                             });
                     });
             }
@@ -1137,13 +1339,21 @@ fn lock_icon_button(ui: &mut egui::Ui, is_locked: bool) -> bool {
     } else {
         egui::RichText::new(label).weak()
     };
-    ui.add(egui::Button::new(text).frame(false)).clicked()
+    let hint = if is_locked {
+        "Locked — click to allow Randomize to change this setting."
+    } else {
+        "Unlocked — click to lock this setting during Randomize."
+    };
+    ui.add(egui::Button::new(text).frame(false))
+        .on_hover_text(hint)
+        .clicked()
 }
 
 #[allow(clippy::too_many_arguments)]
 fn enum_combo_row<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     title: &str,
+    tooltip: &str,
     field: PresetField,
     all: &[T],
     selected: &mut T,
@@ -1152,7 +1362,7 @@ fn enum_combo_row<T: Copy + PartialEq>(
     lock_toggle: &mut Option<PresetField>,
 ) {
     ui.horizontal(|ui| {
-        ui.label(title);
+        ui.label(title).on_hover_text(tooltip);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if lock_icon_button(ui, is_locked) {
                 *lock_toggle = Some(field);
@@ -1164,7 +1374,9 @@ fn enum_combo_row<T: Copy + PartialEq>(
                     for &item in all {
                         ui.selectable_value(selected, item, label_fn(item));
                     }
-                });
+                })
+                .response
+                .on_hover_text(tooltip);
         });
     });
 }
@@ -1174,24 +1386,9 @@ fn param_slider(
     title: &str,
     value: &mut f32,
     format: impl Fn(f32) -> String,
-    field: Option<PresetField>,
-    is_locked: bool,
-    lock_toggle: &mut Option<PresetField>,
+    tooltip: &str,
 ) {
-    let formatted = format(*value);
-    ui.horizontal(|ui| {
-        ui.small(title);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(f) = field {
-                if lock_icon_button(ui, is_locked) {
-                    *lock_toggle = Some(f);
-                }
-            }
-            ui.small(egui::RichText::new(&formatted).monospace().weak());
-        });
-    });
-    ui.spacing_mut().slider_width = ui.available_width() - 4.0;
-    ui.add(egui::Slider::new(value, 0.0..=1.0).show_value(false));
+    ranged_slider(ui, title, value, 0.0..=1.0, format, tooltip);
 }
 
 fn ranged_slider(

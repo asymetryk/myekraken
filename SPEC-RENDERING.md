@@ -94,8 +94,8 @@ Common terms: `center = (u.centerX, u.centerY)`, `c = uv - center`, `r = length(
 | `1` | `swirl` | `angle = strength * 2.2 / (r + 0.18)`; `srcUV = rot(c, angle) + center` |
 | `2` | `zoomOut` | `srcUV = c * (1.0 - strength * 1.15) + center` (imagery expands outward) |
 | `3` | `zoomIn` | `srcUV = c * (1.0 + strength * 1.15) + center` (imagery pulls inward) |
-| `4` | `orbit` | `rotated = rot(c, strength * 1.75)`; `radialPull = (r - 0.28) * strength * 0.90`; `srcUV = rotated - normalize_safe(rotated) * radialPull + center` |
-| `5` | `tunnel` | `twisted = rot(c, strength * 1.15 / (r + 0.22))`; `zoom = 1.0 - strength * (0.90 + 0.35 * sin(u.simTime * 0.03))`; `srcUV = twisted * zoom + center` |
+| `4` | `orbit` | Binary twin-pole orbit around `center ± 0.20*(cos(simTime*0.018), sin(simTime*0.018))`: counter-rotating dipolar swirl `(tan1*w1 + tan2*w2)*strength*0.65` with ring-trapping radial pull toward `r = 0.13` (`w = 0.055/(r² + 0.045)`). |
+| `5` | `tunnel` | 3D perspective wormhole: reversing corkscrew roll `angle = strength*0.85*sin(simTime*0.024)/(r + 0.30)` with non-linear outward perspective rush `zoom = clamp(1 - strength*(1.35 + 1.50*r)*(1 + 0.16*cos(4*theta - simTime*0.035))*(0.95 + 0.30*sin(simTime*0.045)), 0.68, 0.995)`. |
 | `6` | `ripple` | `wave = sin(r * 28.0 - u.simTime * 0.14) * strength * 0.60`; `srcUV = uv - normalize_safe(c) * wave` |
 
 ---
@@ -120,12 +120,12 @@ Common terms:
 | `2` | `flameSide` | `angle = (u.rotation - 0.5) * 2π`; `dir = (cos, sin)`; `src = advect(uv, uv - dir * texel * flowScale * 1.25)`; 4-tap directional streak `(-dir, +0.5*dir, ±perp)`; `mix(c, streak, max(0.32 * min(1, speed), diffusionMix)) * decay` |
 | `3` | `water` | `shimmer = sin(uv.x * 24 + simTime * 0.06) * texel.y * (0.8 + warp * 1.6) * speed`; advect `up` (`+1.2*texel.y*speed + shimmer`) and `down` (`-1.2*texel.y*speed - shimmer`); `dual = (up + down) * 0.42 + (left + right) * 0.08`; `mix(center, dual, max(0.45 * min(1, speed), diffusionMix)) * decay` |
 | `4` | `skyline` | `src = advect(uv, uv - (0, texel.y * 0.45 * flowScale))`; 4-tap horizontal smear `(±texel.x, ±2*texel.x)`; `mix(center, lateral, max(0.50 * min(1, speed), diffusionMix)) * decay * pow(mix(0.92, 1.0, uv.y), speed)` |
-| `5` | `weird` | `spread = (1.0 + warp * 1.8) * max(0.35, speed)`; 4-tap `±spread`; quantize to `0..255` and bitwise-OR `(qa \| qb \| qc \| qd) / 255.0`; `max(0, mix(maxTap, bitMix, 0.55) * decay - 0.018 * speed)` |
-| `6` | `rippleShear` | `shearX = sin(uv.y * 54 + simTime * 0.12) * texel.x * (1.2 + warp * 3.0) * speed`; average advected `uv + (shearX, +0.35*texel.y*speed)` and `uv - (0.5*shearX, +0.35*texel.y*speed)` times `decay` |
+| `5` | `weird` | `spread = (1.0 + warp * 1.65) * max(0.35, speed)`; 4-tap `±spread` + center; density-braked `sparse = 1 - smoothstep(0.18, 0.48, avg)`, sprout-gated `maxTap` + XOR/OR bit-glitch (`sparse * 0.25`), dense-region `crowdCarve`; `* decay * pow(0.965, speed) - 0.017 * speed` (`< 0.022 → 0.0`) |
+| `6` | `rippleShear` | `shearX = sin(uv.y * 54 + simTime * 0.12) * texel.x * (1.2 + warp * 3.0) * speed`; advect primary `s1` at `uv + (shearX, +0.35*texel.y*speed)` and counter-sheared echo `s2` at `uv - (0.5*shearX, +0.35*texel.y*speed)`; `mix(s1, s2, clamp(max(0.24*min(1,speed), diffusionMix*0.55), 0, 0.50)) * decay` |
 | `7` | `fade` | `sampleField(uv) * pow(mix(0.70, 0.96, u.decay), speed)` |
 | `8` | `solarFlame` | `sway = sin(uv.y*9 - simTime*0.055 + sin(uv.x*6.5 + simTime*0.025)*1.4) + 0.45*sin(uv.x*15 + uv.y*5 - simTime*0.045)`; `columnLift = 0.72 + 0.62*(0.5 + 0.5*sin(uv.x*10.5 - simTime*0.03 + cos(uv.y*4)))`; `drift = (sway*texel.x*(0.85+warp*1.75)*speed, texel.y*flowScale*1.30*columnLift)`; 4-tap asymmetric curl blur; `coolWave = 0.5 + 0.5*cos(uv.x*29 + uv.y*19 - simTime*0.09)`; `max(0, mix(c, n, max(0.34*min(1,speed), diffusionMix))*decay - 0.008*coolWave*speed)` |
 | `9` | `oilShimmer` | `rowIndex = floor(uv.y * 200)`; `rowJitter = fract(sin(rowIndex*12.9898 + floor(simTime*0.45)*4.1414)*43758.5453) - 0.5`; `terraceWave = sin(uv.y*38 + simTime*0.11)*1.25 + rowJitter*1.9`; `src = advect(uv, uv + (terraceWave*texel.x*(0.75+warp*2.1)*speed, texel.y*flowScale*0.92))`; 4-tap wide horizontal smear `(±1.1*texel.x, ±2.4*texel.x)`; `max(0, mix(c, smear, max(0.58*min(1,speed), diffusionMix))*decay - 0.0055*speed)` |
-| `10` | `chromeCell` | Always uses `nearestSampler`; `spread = (1.0 + warp * 1.15) * max(0.45, speed)`; 4-tap cross + center; `contrast = edgeMax - edgeMin`; `speckle = (((qC ^ qX) \| (qM & 0x3F)) & 0xFF) / 255.0`; `sculpted = mix(max(center*0.92, edgeMax*0.96), speckle, step(0.18, contrast)*0.42)`; `nextVal = sculpted*decay - 0.012*speed`; hard cutoff `nextVal < 0.022 ? 0.0 : nextVal` |
+| `10` | `chromeCell` | Always uses `nearestSampler`; `spread = (1.0 + warp * 1.25) * max(0.45, speed)`; 4-tap cross + center; density-braked sprouting `sparse = 1 - smoothstep(0.24, 0.58, avg)`, `alive = max(center*0.98, edgeMax*0.86*sparse*smoothstep(0.06, 0.22, edgeMax))`; ridge-gated XOR chrome bevel `((qC ^ qX) \| (qM & 31)) / 255` with dense-patch hollowing `crowdCarve`; `* decay - 0.012 * speed`, hard cutoff `< 0.025 → 0.0` |
 
 ---
 
@@ -153,9 +153,9 @@ Every seeded pixel passes through one of six **seed-time intensity tables** so u
 | `1` | `waveform` | Connected anti-aliased stereo segments across `320` samples (`gainY = 0.36 + bass*0.10`, `stereoOffset = 0.035 * clamp(\|L-R\|*2, 0, 1)`, `coreW = 0.011*thicknessBoost`, `haloW = 0.028*thicknessBoost`). |
 | `2` | `dots` | `320` stereo circular dots (`±1` neighbor bin check, `dotR = 0.010*thicknessBoost`, vertical displacement `±0.42`). |
 | `3` | `spikes` | Center-baseline vertical teeth (`fract(seedUV.x * 64.0)`), height driven by `abs(L/R)*0.34 + bandBoost*0.24` (left third `bass`, middle `mid`, right `treble`). Intensity rises from baseline (`normDist = 0`) to tip (`normDist = 1`), so `.inverse` + overwrite makes a hot baseline with dark crimson tips! |
-| `4` | `lissajous` | Connected `(L[i], R[i])` segments (`i = 0, 4, 8, ...`), `scale = (0.36 + bass*0.14) * influence`, `lw = 0.012*thicknessBoost`. |
+| `4` | `lissajous` | Full-resolution (`i = 1..319`) 5-tap binomial-smoothed `(L[i], R[i])` X-Y curve with AABB early-out, `scale = (0.36 + bass*0.14) * influence`, `lw = 0.011*thicknessBoost`. |
 | `5` | `scanSweep` | Wrapping vertical scanner at `state.scanPhase` displaced horizontally by `L(seedUV.y) * (0.14 + bass*0.10)` with stereo ribbon halo. |
-| `6` | `lightning` | 15 connected segments from `state.lightningPoints[0..15]` with treble-modulated fork ripple `sin(seedUV.x*48 + lightningPhase*3) * 0.008 * (0.2 + treble*1.4)`. |
+| `6` | `lightning` | 15 trunk segments subdivided into 30 jagged midpoint-kinked spans with dynamically varied filament-to-plasma thickness (`0.0019..0.0080`), plus multi-segment jagged branches and secondary fractal twigs forking off interior trunk vertices on discrete audio/beat crackle epochs (`reserved0` + per-node `.w`). |
 | `7` | `fireFlies` | Two wrapped 8-node fading trails (`fireFlyTrail[0..7]`, `[8..15]`) plus orbiting stereo companion sparks around `fireFlies[0..1]`. |
 | `8` | `zippy` | Two connected 7-segment ribbons (`zippyTrail`, skipping wrapped jumps `> 0.35`) with bright heads at `zippy[0..1]`. |
 | `9` | `spiral` | Polar dual-ring spirograph around `c` with `petals1 = 3 + floor(mid*5)`, `petals2 = 5 + floor(treble*5)`, `waveMod = sampleWave(L, uTheta) * 0.09 * influence`, inner ring at `0.58 * rTarget`. |
@@ -235,7 +235,7 @@ Linear RGB gradient palettes interpolate linearly between `(t, R, G, B)` stops:
 ## 7. Built-In Presets (Schema v3), Randomization & Auto-Cycling
 
 ### Executive Summary
-MyeKraken ships with 11 curated built-in presets protected from deletion — seven modern showcase presets plus four classic Cthugha signature looks (`Blue Fire`, `Metallic Lightning`, `Solar Flare`, `Oil Shimmer`). A deterministic randomizer (`SplitMix64`) mutates up to 2 unlocked effect pickers and 2 unlocked continuous sliders at a time without disturbing non-randomized performance settings (`speed`, `audioInfluence`, `centerX/Y`, `overwriteSeeding`, `retroGrid`).
+MyeKraken ships with 11 curated built-in presets protected from deletion — seven modern showcase presets plus four classic Cthugha signature looks (`Blue Fire`, `Metallic Lightning`, `Solar Flare`, `Oil Shimmer`). A deterministic randomizer (`SplitMix64`) mutates up to 2 unlocked main effect controls (`wave`, `feedback`, `translation`, `display`, `table`, `palette`, `paletteModulation`) at a time without disturbing any advanced tuning parameters (`speed`, `audioInfluence`, `intensity`, `warp`, `rotation`, `diffusion`, `decay`, `symmetry`, `centerX/Y`, `gamma`) or classic mode toggles (`overwriteSeeding`, `retroGrid`).
 
 ### 7.1 Eleven Built-In Presets
 Default parameters unless noted: `rotation = 0.5`, `symmetry = 0.0`, `centerX = 0.5`, `centerY = 0.5`, `audioInfluence = 1.0`, `speed = 0.5`, `paletteModulation = false`, `overwriteSeeding = false`, `retroGrid = false`.

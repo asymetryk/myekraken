@@ -19,6 +19,12 @@ pub fn list_input_devices() -> Vec<AudioSourceDescriptor> {
     out
 }
 
+pub fn default_input_device_name() -> Option<String> {
+    cpal::default_host()
+        .default_input_device()
+        .and_then(|d| d.name().ok())
+}
+
 pub struct CpalInputSource {
     stream: Option<cpal::Stream>,
     active: Arc<AtomicBool>,

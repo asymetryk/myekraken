@@ -143,6 +143,46 @@ fn dist_to_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(pa - ba * h);
 }
 
+fn dist_and_t_to_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+    let pa = p - a;
+    let ba = b - a;
+    let denom = dot(ba, ba);
+    var h = 0.0;
+    if (denom > 1e-6) {
+        h = clamp(dot(pa, ba) / denom, 0.0, 1.0);
+    }
+    return vec2<f32>(length(pa - ba * h), h);
+}
+
+fn lightning_hash(x: f32) -> f32 {
+    return fract(sin(x * 127.1 + 311.7) * 43758.5453);
+}
+
+fn rotate_vec2(v: vec2<f32>, ang: f32) -> vec2<f32> {
+    let c = cos(ang);
+    let s = sin(ang);
+    return vec2<f32>(v.x * c - v.y * s, v.x * s + v.y * c);
+}
+
+fn sample_lissajous_point(idx: u32, scale: f32) -> vec2<f32> {
+    let last = SHADER_WAVEFORM_SAMPLES - 1u;
+    let i_m2 = select(0u, idx - 2u, idx >= 2u);
+    let i_m1 = select(0u, idx - 1u, idx >= 1u);
+    let i_p1 = min(last, idx + 1u);
+    let i_p2 = min(last, idx + 2u);
+    let lx = (waveform.left[i_m2]
+        + 4.0 * waveform.left[i_m1]
+        + 6.0 * waveform.left[idx]
+        + 4.0 * waveform.left[i_p1]
+        + waveform.left[i_p2]) * 0.0625;
+    let ry = (waveform.right[i_m2]
+        + 4.0 * waveform.right[i_m1]
+        + 6.0 * waveform.right[idx]
+        + 4.0 * waveform.right[i_p1]
+        + waveform.right[i_p2]) * 0.0625;
+    return vec2<f32>(lx, ry) * scale;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn translate_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(output_scalar_tex);
@@ -180,23 +220,42 @@ fn translate_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
             src_uv = c * (1.0 + strength * 1.15) + center;
         }
         case 4u: {
-            let angle = strength * 1.75;
-            let s = sin(angle);
-            let cs = cos(angle);
-            let rotated = vec2<f32>(cs * c.x - s * c.y, s * c.x + cs * c.y);
-            let radial_pull = (r - 0.28) * strength * 0.90;
-            var dir = vec2<f32>(0.0);
-            if (r > 0.0001) {
-                dir = rotated / r;
-            }
-            src_uv = rotated - dir * radial_pull + center;
+            // Binary Twin-Orbit: two opposing gravity poles orbiting `center`,
+            // forming a counter-rotating figure-8 dipolar stream with ring trapping.
+            let orb_ang = u.sim_time * 0.018;
+            let orb_off = vec2<f32>(cos(orb_ang), sin(orb_ang)) * 0.20;
+            let pole1 = center + orb_off;
+            let pole2 = center - orb_off;
+
+            let d1 = uv - pole1;
+            let d2 = uv - pole2;
+            let r1 = length(d1);
+            let r2 = length(d2);
+            let u1 = select(vec2<f32>(0.0), d1 / r1, r1 > 0.0001);
+            let u2 = select(vec2<f32>(0.0), d2 / r2, r2 > 0.0001);
+
+            let w1 = 0.055 / (r1 * r1 + 0.045);
+            let w2 = 0.055 / (r2 * r2 + 0.045);
+
+            // Counter-rotating tangential swirl creates a central jet & twin loops.
+            let tan1 = vec2<f32>(-u1.y, u1.x);
+            let tan2 = vec2<f32>(u2.y, -u2.x);
+            let swirl_vec = (tan1 * w1 + tan2 * w2) * (strength * 0.65);
+
+            // Positive radial pull in backward advection traps flames onto r ≈ 0.13 rings.
+            let pull_vec = (u1 * ((r1 - 0.13) * w1) + u2 * ((r2 - 0.13) * w2)) * (strength * 0.40);
+            src_uv = uv - swirl_vec + pull_vec;
         }
         case 5u: {
-            let angle = strength * 1.15 / (r + 0.22);
-            let s = sin(angle);
-            let cs = cos(angle);
-            let twisted = vec2<f32>(cs * c.x - s * c.y, s * c.x + cs * c.y);
-            let zoom = 1.0 - strength * (0.90 + 0.35 * sin(u.sim_time * 0.03));
+            // Deep 3D Perspective Wormhole Tunnel: non-linear outward perspective rush,
+            // subtle 4-wall corridor ribs, and a smoothly reversing corkscrew roll.
+            let roll_wave = sin(u.sim_time * 0.024);
+            let angle = strength * 0.85 * roll_wave / (r + 0.30);
+            let twisted = rotate_vec2(c, angle);
+            let theta = atan2(c.y, c.x);
+            let wall_rib = 1.0 + 0.16 * cos(theta * 4.0 - u.sim_time * 0.035);
+            let rush = strength * (1.35 + 1.50 * r) * wall_rib * (0.95 + 0.30 * sin(u.sim_time * 0.045));
+            let zoom = clamp(1.0 - rush, 0.68, 0.995);
             src_uv = twisted * zoom + center;
         }
         case 6u: {
@@ -286,18 +345,31 @@ fn feedback_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
             value = mix(center, lateral, max(0.50 * min(1.0, speed), diffusion_mix)) * decay * vertical_profile;
         }
         case 5u: {
-            let spread = (1.0 + u.warp * 1.8) * max(0.35, speed);
+            let spread = (1.0 + u.warp * 1.65) * max(0.35, speed);
+            let center = sample_field(input_tex, uv, retro);
             let a = sample_field(input_tex, uv + vec2<f32>(texel.x * spread, 0.0), retro);
             let b = sample_field(input_tex, uv - vec2<f32>(texel.x * spread, 0.0), retro);
             let c = sample_field(input_tex, uv + vec2<f32>(0.0, texel.y * spread), retro);
             let d = sample_field(input_tex, uv - vec2<f32>(0.0, texel.y * spread), retro);
+            let avg_tap = (a + b + c + d) * 0.25;
+            let max_tap = max(max(a, b), max(c, d));
             let qa = u32(clamp(a, 0.0, 1.0) * 255.0);
             let qb = u32(clamp(b, 0.0, 1.0) * 255.0);
             let qc = u32(clamp(c, 0.0, 1.0) * 255.0);
             let qd = u32(clamp(d, 0.0, 1.0) * 255.0);
-            let bit_mix = f32((qa | qb | qc | qd) & 255u) / 255.0;
-            let max_tap = max(max(a, b), max(c, d));
-            value = max(0.0, mix(max_tap, bit_mix, 0.55) * decay - 0.018 * speed);
+            let xor_bits = f32((qa ^ qb ^ qc ^ qd) & 255u) / 255.0;
+            let or_bits = f32((qa | qb | qc | qd) & 255u) / 255.0;
+            // Density-braked bit-glitch: reactive off thin sparks/ribbons, gated against
+            // faint-fringe runaway, with interior carving and brisk decay to prevent saturation.
+            let sparse = 1.0 - smoothstep(0.18, 0.48, avg_tap);
+            let sprout = max_tap * (0.82 * sparse) * smoothstep(0.07, 0.24, max_tap);
+            let trail = max(center * 0.94, mix(avg_tap, sprout, 0.78));
+            let energy_mask = smoothstep(0.06, 0.24, max(center, avg_tap));
+            let bit_tex = mix(xor_bits, or_bits, sparse * 0.25);
+            let crowd_carve = 1.0 - 0.28 * smoothstep(0.38, 0.78, avg_tap);
+            let combined = mix(trail, bit_tex * energy_mask, 0.34 + 0.16 * diffusion_mix) * crowd_carve;
+            let cooled = combined * decay * pow(0.965, speed) - 0.017 * speed;
+            value = select(cooled, 0.0, cooled < 0.022);
         }
         case 6u: {
             let row_band = sin(uv.y * 54.0 + u.sim_time * 0.12);
@@ -306,7 +378,8 @@ fn feedback_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
             let uv2 = resolve_advected_uv(uv, uv - vec2<f32>(shear_x * 0.5, texel.y * 0.35 * speed), tex_size, u.frame_lo, retro);
             let s1 = sample_field(input_tex, uv1, retro);
             let s2 = sample_field(input_tex, uv2, retro);
-            value = (s1 + s2) * 0.5 * decay;
+            let echo_mix = clamp(max(0.24 * min(1.0, speed), diffusion_mix * 0.55), 0.0, 0.50);
+            value = mix(s1, s2, echo_mix) * decay;
         }
         case 7u: {
             let center = sample_field(input_tex, uv, retro);
@@ -358,22 +431,36 @@ fn feedback_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
             value = max(0.0, blended - 0.0055 * speed);
         }
         default: {
-            let spread = (1.0 + u.warp * 1.15) * max(0.45, speed);
+            let spread = (1.0 + u.warp * 1.25) * max(0.45, speed);
             let center = textureSampleLevel(input_tex, nearest_sampler, uv, 0.0).r;
             let n_l = textureSampleLevel(input_tex, nearest_sampler, uv - vec2<f32>(texel.x * spread, 0.0), 0.0).r;
             let n_r = textureSampleLevel(input_tex, nearest_sampler, uv + vec2<f32>(texel.x * spread, 0.0), 0.0).r;
             let n_u = textureSampleLevel(input_tex, nearest_sampler, uv - vec2<f32>(0.0, texel.y * spread), 0.0).r;
             let n_d = textureSampleLevel(input_tex, nearest_sampler, uv + vec2<f32>(0.0, texel.y * spread), 0.0).r;
+
             let edge_max = max(max(n_l, n_r), max(n_u, n_d));
             let edge_min = min(min(n_l, n_r), min(n_u, n_d));
+            let avg = (n_l + n_r + n_u + n_d) * 0.25;
             let contrast = edge_max - edge_min;
+
+            // Density-braked cellular growth: thin sparks/ribbons (FireFlies, Zippy, Lightning)
+            // sprout crisp metallic filaments outward, while dense regions self-brake and hollow
+            // into dark-veined chrome filigree instead of flooding the screen.
+            let sparse = 1.0 - smoothstep(0.24, 0.58, avg);
+            let sprout = edge_max * (0.86 * sparse) * smoothstep(0.06, 0.22, edge_max);
+            let alive = max(center * 0.98, sprout);
+
             let q_c = u32(clamp(center, 0.0, 1.0) * 255.0);
             let q_x = u32(clamp(edge_max, 0.0, 1.0) * 255.0);
             let q_m = u32(clamp(edge_min, 0.0, 1.0) * 255.0);
-            let speckle = f32(((q_c ^ q_x) | (q_m & 63u)) & 255u) / 255.0;
-            let sculpted = mix(max(center * 0.92, edge_max * 0.96), speckle, step(0.18, contrast) * 0.42);
+            let bevel = f32(((q_c ^ q_x) | (q_m & 31u)) & 255u) / 255.0;
+            let ridge_mask = smoothstep(0.10, 0.30, contrast) * smoothstep(0.04, 0.16, alive);
+            // Hollow out overly dense patches slightly so chrome filaments stay sculpted.
+            let crowd_carve = 1.0 - 0.22 * smoothstep(0.45, 0.85, avg);
+            let sculpted = mix(alive, bevel, ridge_mask * 0.42) * crowd_carve;
+
             let next_val = sculpted * decay - 0.012 * speed;
-            value = select(next_val, 0.0, next_val < 0.022);
+            value = select(next_val, 0.0, next_val < 0.025);
         }
     }
 
@@ -478,17 +565,26 @@ fn wave_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
             var min_dist = 10.0;
             var hit_amp = 0.0;
             let scale = (0.36 + u.bass * 0.14) * influence;
-            for (var i: u32 = 0u; i < SHADER_WAVEFORM_SAMPLES - 4u; i = i + 4u) {
-                let a = vec2<f32>(waveform.left[i], waveform.right[i]) * scale;
-                let b = vec2<f32>(waveform.left[i + 4u], waveform.right[i + 4u]) * scale;
-                let d = dist_to_segment(c, a, b);
-                if (d < min_dist) {
-                    min_dist = d;
-                    hit_amp = length(a + b) * 0.5;
+            let lw = 0.011 * thickness_boost;
+            let halo_w = lw * 2.3;
+            let pad = vec2<f32>(halo_w);
+            var prev = sample_lissajous_point(0u, scale);
+            for (var i: u32 = 1u; i < SHADER_WAVEFORM_SAMPLES; i = i + 1u) {
+                let next = sample_lissajous_point(i, scale);
+                let lo = min(prev, next) - pad;
+                let hi = max(prev, next) + pad;
+                if (c.x >= lo.x && c.x <= hi.x && c.y >= lo.y && c.y <= hi.y) {
+                    let d = dist_to_segment(c, prev, next);
+                    if (d < min_dist) {
+                        min_dist = d;
+                        hit_amp = length(prev + next) * 0.5;
+                    }
                 }
+                prev = next;
             }
-            let lw = 0.012 * thickness_boost;
-            coverage = clamp(smoothstep(lw, 0.0015, min_dist) + 0.30 * smoothstep(lw * 2.3, 0.006, min_dist), 0.0, 1.0);
+            let core = 1.0 - smoothstep(0.0015, lw, min_dist);
+            let halo = 0.30 * (1.0 - smoothstep(0.005, halo_w, min_dist));
+            coverage = clamp(core + halo, 0.0, 1.0);
             sample_intensity = clamp(dynamic_floor + hit_amp * 1.65 + u.mid * 0.35 + u.transient * 0.30, 0.0, 1.0);
         }
         case 5u: {
@@ -503,23 +599,157 @@ fn wave_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
             sample_intensity = clamp(dynamic_floor + max(abs(sample_along), abs(sample_stereo)) * 0.75 + u.flux * 0.30 + u.transient * 0.25, 0.0, 1.0);
         }
         case 6u: {
-            var min_dist = 10.0;
-            var bolt_bright = 0.0;
+            let epoch = floor(state.reserved0 + 0.5);
+            let audio_bolt = clamp(
+                0.35 + u.bass * 0.45 + u.transient * 0.65 + u.treble * 0.40,
+                0.35,
+                1.85
+            );
+            var trunk_cov = 0.0;
+            var trunk_bright = 0.0;
+
+            // Main trunk: 15 segments each split with a sharp angular midpoint kink
+            // and dynamically varied thickness (pinched thin filaments to hot plasma knots).
             for (var i: u32 = 0u; i < SHADER_LIGHTNING_POINTS - 1u; i = i + 1u) {
-                let a = state.lightning_points[i].xy;
-                let b = state.lightning_points[i + 1u].xy;
-                let d = dist_to_segment(seed_uv, a, b);
-                if (d < min_dist) {
-                    min_dist = d;
-                    bolt_bright = max(state.lightning_points[i].z, state.lightning_points[i + 1u].z);
+                let pa = state.lightning_points[i];
+                let pb = state.lightning_points[i + 1u];
+                let a = pa.xy;
+                let b = pb.xy;
+                let seg = b - a;
+                let seg_len = max(length(seg), 1e-4);
+                let perp = vec2<f32>(-seg.y, seg.x) / seg_len;
+
+                let h_kink = lightning_hash(f32(i) * 19.3 + epoch * 7.13) - 0.5;
+                let h_split = 0.36 + 0.28 * lightning_hash(f32(i) * 11.7 + epoch * 3.17);
+                let kink_amp = seg_len * (0.36 + 0.40 * u.treble + 0.28 * u.transient) * h_kink;
+                let mid = mix(a, b, h_split) + perp * kink_amp;
+
+                // Evaluate both jagged sub-segments (a -> mid) and (mid -> b).
+                for (var sub: u32 = 0u; sub < 2u; sub = sub + 1u) {
+                    let s_a = select(mid, a, sub == 0u);
+                    let s_b = select(b, mid, sub == 0u);
+                    let dt_hit = dist_and_t_to_segment(seed_uv, s_a, s_b);
+                    let d = dt_hit.x;
+                    let local_t = dt_hit.y;
+                    let seg_frac = select(
+                        mix(h_split, 1.0, local_t),
+                        mix(0.0, h_split, local_t),
+                        sub == 0u
+                    );
+                    let u_pos = (f32(i) + seg_frac) / f32(SHADER_LIGHTNING_POINTS - 1u);
+                    let env = 0.50 + 0.50 * sin(u_pos * 3.14159265);
+                    let w_var = mix(abs(pa.w), abs(pb.w), seg_frac);
+                    let pinch = 0.55 + 0.72 * lightning_hash(
+                        f32(i) * 29.1 + f32(sub) * 13.3 + floor(local_t * 3.0) * 5.7 + epoch * 13.7
+                    );
+                    let core_r = clamp(
+                        (0.0020 + 0.0042 * env * (0.45 + 0.75 * w_var) * pinch)
+                            * (0.72 + 0.34 * audio_bolt),
+                        0.0019,
+                        0.0080
+                    );
+                    let halo_r = core_r * 2.3 + 0.0032;
+                    let core_hit = 1.0 - smoothstep(core_r * 0.22, core_r, d);
+                    let halo_hit = 0.36 * (1.0 - smoothstep(core_r * 0.75, halo_r, d));
+                    let cov = clamp(core_hit + halo_hit, 0.0, 1.0);
+                    if (cov > trunk_cov) {
+                        trunk_cov = cov;
+                        trunk_bright = mix(pa.z, pb.z, seg_frac);
+                    }
                 }
             }
-            let fork_ripple = sin(seed_uv.x * 48.0 + state.lightning_phase * 3.0) * 0.008 * (0.2 + u.treble * 1.4);
-            let d_mod = max(0.0, min_dist - abs(fork_ripple));
-            let core = smoothstep(0.011 * thickness_boost, 0.0015, d_mod);
-            let glow = 0.45 * smoothstep(0.032 * thickness_boost, 0.004, d_mod);
-            coverage = clamp(core + glow, 0.0, 1.0);
-            sample_intensity = clamp(bolt_bright * 0.78 + u.transient * 0.50 + u.treble * 0.35, 0.0, 1.0);
+
+            // Jagged multi-segment branches & secondary twigs forking off interior trunk nodes.
+            var branch_cov = 0.0;
+            var branch_bright = 0.0;
+            for (var i: u32 = 2u; i < SHADER_LIGHTNING_POINTS - 2u; i = i + 1u) {
+                let node = state.lightning_points[i];
+                let strength = abs(node.w);
+                let gate = lightning_hash(f32(i) * 37.3 + epoch * 17.9);
+                let active_prob = clamp(
+                    0.34 + strength * 0.34 + u.transient * 0.30 + u.treble * 0.22,
+                    0.28,
+                    0.86
+                );
+                if (gate > active_prob) {
+                    continue;
+                }
+
+                let prev_p = state.lightning_points[i - 1u].xy;
+                let next_p = state.lightning_points[i + 1u].xy;
+                var dir = next_p - prev_p;
+                let dlen = length(dir);
+                dir = select(vec2<f32>(1.0, 0.0), dir / dlen, dlen > 1e-4);
+
+                let side = select(-1.0, 1.0, node.w >= 0.0);
+                let h1 = lightning_hash(f32(i) * 53.1 + epoch * 23.7);
+                let h2 = lightning_hash(f32(i) * 71.9 + epoch * 31.3);
+                let h3 = lightning_hash(f32(i) * 97.7 + epoch * 41.1);
+
+                // Acute forward-outward fork leg 1 (p0 -> p1).
+                let ang1 = side * (0.52 + h1 * 0.64);
+                let len1 = (0.048 + 0.095 * strength) * (0.65 + 0.52 * audio_bolt) * (0.75 + 0.50 * h2);
+                let p0 = node.xy;
+                let dir1 = rotate_vec2(dir, ang1);
+                let p1 = p0 + dir1 * len1;
+
+                // Sharp jagged continuation leg 2 (p1 -> p2).
+                let kink_sign = select(-1.0, 1.0, h3 > 0.5);
+                let dir2 = rotate_vec2(dir1, kink_sign * (0.36 + h2 * 0.48));
+                let len2 = len1 * (0.60 + 0.38 * h1);
+                let p2 = p1 + dir2 * len2;
+
+                let root_r = clamp(
+                    (0.0019 + 0.0026 * strength) * (0.72 + 0.30 * audio_bolt),
+                    0.0017,
+                    0.0048
+                );
+
+                // Leg 1: tapers from root_r to 58% width.
+                let s1 = dist_and_t_to_segment(seed_uv, p0, p1);
+                let r1 = mix(root_r, root_r * 0.58, s1.y);
+                let c1 = (1.0 - smoothstep(r1 * 0.22, r1, s1.x))
+                    + 0.26 * (1.0 - smoothstep(r1 * 0.75, r1 * 2.2 + 0.0020, s1.x));
+                let cov1 = clamp(c1, 0.0, 1.0) * mix(0.88, 0.62, s1.y);
+                if (cov1 > branch_cov) {
+                    branch_cov = cov1;
+                    branch_bright = node.z * mix(0.92, 0.72, s1.y);
+                }
+
+                // Leg 2: tapers to a crisp needle tip.
+                let s2 = dist_and_t_to_segment(seed_uv, p1, p2);
+                let r2 = mix(root_r * 0.58, 0.0013, s2.y);
+                let c2 = (1.0 - smoothstep(r2 * 0.20, r2, s2.x))
+                    + 0.20 * (1.0 - smoothstep(r2 * 0.70, r2 * 2.0 + 0.0014, s2.x));
+                let cov2 = clamp(c2, 0.0, 1.0) * mix(0.64, 0.26, s2.y);
+                if (cov2 > branch_cov) {
+                    branch_cov = cov2;
+                    branch_bright = node.z * mix(0.74, 0.45, s2.y);
+                }
+
+                // Secondary sub-branch twig (p1 -> p3) on energetic forks.
+                if (strength > 0.42) {
+                    let dir3 = rotate_vec2(dir1, -kink_sign * (0.48 + h3 * 0.44));
+                    let p3 = p1 + dir3 * (len1 * (0.42 + 0.28 * h2));
+                    let s3 = dist_and_t_to_segment(seed_uv, p1, p3);
+                    let r3 = mix(root_r * 0.44, 0.0012, s3.y);
+                    let c3 = (1.0 - smoothstep(r3 * 0.20, r3, s3.x))
+                        + 0.18 * (1.0 - smoothstep(r3 * 0.70, r3 * 1.9 + 0.0012, s3.x));
+                    let cov3 = clamp(c3, 0.0, 1.0) * mix(0.52, 0.22, s3.y);
+                    if (cov3 > branch_cov) {
+                        branch_cov = cov3;
+                        branch_bright = node.z * mix(0.68, 0.38, s3.y);
+                    }
+                }
+            }
+
+            coverage = clamp(max(trunk_cov, branch_cov), 0.0, 1.0);
+            let chosen_bright = select(branch_bright, trunk_bright, trunk_cov >= branch_cov);
+            sample_intensity = clamp(
+                chosen_bright * 0.82 + u.transient * 0.46 + u.treble * 0.35,
+                0.0,
+                1.0
+            );
         }
         case 7u: {
             var best = 0.0;

@@ -2,9 +2,12 @@ use crate::AudioFeatureFrame;
 use directories::ProjectDirs;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+use std::collections::hash_map::RandomState;
 use std::fs;
+use std::hash::{BuildHasher, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -1172,6 +1175,26 @@ impl SplitMix64 {
         Self { state: seed }
     }
 
+    /// Generates a fresh 64-bit seed from OS randomness (`RandomState`), wall-clock
+    /// nanoseconds, and process ID so each app launch starts with an independent sequence.
+    pub fn random_seed() -> u64 {
+        let mut hasher = RandomState::new().build_hasher();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        hasher.write_u128(nanos);
+        hasher.write_u32(std::process::id());
+        let raw = hasher.finish();
+        // Mix through one SplitMix64 step to avalanche all bits.
+        let mut mixer = Self::new(raw ^ 0xC740_6A53_BEEF_1234);
+        mixer.next_u64()
+    }
+
+    pub fn from_entropy() -> Self {
+        Self::new(Self::random_seed())
+    }
+
     pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;
@@ -1200,6 +1223,9 @@ impl PresetRandomizer {
         let mut rng = SplitMix64::new(seed);
         let mut result = preset.clone();
 
+        // Only randomize main visual effect controls; advanced tuning parameters
+        // (speed, audio_influence, intensity, warp, rotation, diffusion, decay,
+        // symmetry, center_x/y, gamma) and classic mode toggles are preserved.
         let effect_fields = [
             PresetField::WaveEffect,
             PresetField::FeedbackEffect,
@@ -1208,14 +1234,6 @@ impl PresetRandomizer {
             PresetField::ColorTable,
             PresetField::Palette,
             PresetField::PaletteModulation,
-        ];
-        let numeric_fields = [
-            PresetField::Intensity,
-            PresetField::Warp,
-            PresetField::Rotation,
-            PresetField::Diffusion,
-            PresetField::Decay,
-            PresetField::Symmetry,
         ];
 
         let mut effect_pool: Vec<PresetField> = effect_fields
@@ -1228,47 +1246,31 @@ impl PresetRandomizer {
             let field = effect_pool.remove(idx);
             match field {
                 PresetField::WaveEffect => {
-                    result.wave_effect = WaveEffect::ALL[rng.index(WaveEffect::ALL.len())]
+                    result.wave_effect =
+                        pick_different(&mut rng, WaveEffect::ALL, result.wave_effect);
                 }
                 PresetField::FeedbackEffect => {
                     result.feedback_effect =
-                        FeedbackEffect::ALL[rng.index(FeedbackEffect::ALL.len())]
+                        pick_different(&mut rng, FeedbackEffect::ALL, result.feedback_effect);
                 }
                 PresetField::TranslationMap => {
                     result.translation_map =
-                        TranslationMap::ALL[rng.index(TranslationMap::ALL.len())]
+                        pick_different(&mut rng, TranslationMap::ALL, result.translation_map);
                 }
                 PresetField::DisplayTransform => {
                     result.display_transform =
-                        DisplayTransform::ALL[rng.index(DisplayTransform::ALL.len())]
+                        pick_different(&mut rng, DisplayTransform::ALL, result.display_transform);
                 }
                 PresetField::ColorTable => {
-                    result.color_table = ColorTable::ALL[rng.index(ColorTable::ALL.len())]
+                    result.color_table =
+                        pick_different(&mut rng, ColorTable::ALL, result.color_table);
                 }
                 PresetField::Palette => {
-                    result.palette = Palette::ALL[rng.index(Palette::ALL.len())]
+                    result.palette = pick_different(&mut rng, Palette::ALL, result.palette);
                 }
-                PresetField::PaletteModulation => result.palette_modulation = rng.unit() > 0.65,
-                _ => {}
-            }
-        }
-
-        let mut num_pool: Vec<PresetField> = numeric_fields
-            .into_iter()
-            .filter(|f| !preset.locked_fields.contains(f))
-            .collect();
-        let num_mutations = num_pool.len().min(2);
-        for _ in 0..num_mutations {
-            let idx = rng.index(num_pool.len());
-            let field = num_pool.remove(idx);
-            let r = rng.unit();
-            match field {
-                PresetField::Intensity => result.parameters.intensity = 0.45 + r * 0.50,
-                PresetField::Warp => result.parameters.warp = 0.15 + r * 0.70,
-                PresetField::Rotation => result.parameters.rotation = r,
-                PresetField::Diffusion => result.parameters.diffusion = 0.10 + r * 0.65,
-                PresetField::Decay => result.parameters.decay = 0.65 + r * 0.30,
-                PresetField::Symmetry => result.parameters.symmetry = r * 0.75,
+                PresetField::PaletteModulation => {
+                    result.palette_modulation = !result.palette_modulation;
+                }
                 _ => {}
             }
         }
@@ -1277,54 +1279,120 @@ impl PresetRandomizer {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+fn pick_different<T: Copy + PartialEq>(rng: &mut SplitMix64, all: &[T], current: T) -> T {
+    if all.len() <= 1 {
+        return current;
+    }
+    let target = rng.index(all.len() - 1);
+    let mut seen = 0;
+    for &item in all {
+        if item != current {
+            if seen == target {
+                return item;
+            }
+            seen += 1;
+        }
+    }
+    current
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct AutomaticSelectionController {
-    expires_at_frame: u64,
-    last_beat_frame: u64,
-    quiet_frames: u64,
+    has_heard_audio: bool,
+    silence_seconds: f32,
+    armed: bool,
+    last_sequence: u64,
+    stale_seconds: f32,
+}
+
+impl Default for AutomaticSelectionController {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AutomaticSelectionController {
-    pub fn update(
-        &mut self,
-        frame: u64,
-        features: &AudioFeatureFrame,
-        locked: bool,
-        seed: &mut u64,
-    ) -> bool {
-        if locked {
-            return false;
-        }
-        if self.expires_at_frame == 0 {
-            self.schedule_next(frame, seed);
-            return false;
-        }
+    pub const DEFAULT_SILENCE_THRESHOLD_SECS: f32 = 2.0;
 
-        if features.rms < 0.02 && features.transient < 0.05 {
-            self.quiet_frames += 1;
-        } else {
-            self.quiet_frames = 0;
+    pub const fn new() -> Self {
+        Self {
+            has_heard_audio: false,
+            silence_seconds: 0.0,
+            armed: false,
+            last_sequence: 0,
+            stale_seconds: 0.0,
         }
-
-        if features.transient >= 0.65 && frame.saturating_sub(self.last_beat_frame) >= 30 {
-            self.last_beat_frame = frame;
-            self.expires_at_frame = self.expires_at_frame.saturating_sub(60);
-        }
-
-        if frame >= self.expires_at_frame || self.quiet_frames >= 180 {
-            self.quiet_frames = 0;
-            self.schedule_next(frame, seed);
-            return true;
-        }
-        false
     }
 
-    fn schedule_next(&mut self, frame: u64, seed: &mut u64) {
-        let mut rng = SplitMix64::new(*seed);
-        let next = rng.next_u64();
-        *seed = next;
-        let duration = 200 + (next % 750);
-        self.expires_at_frame = frame.saturating_add(duration);
+    pub fn reset(&mut self) {
+        self.has_heard_audio = false;
+        self.silence_seconds = 0.0;
+        self.armed = false;
+        self.stale_seconds = 0.0;
+    }
+
+    pub fn is_armed(&self) -> bool {
+        self.armed
+    }
+
+    /// Watches audio energy across time:
+    /// 1. Records once audible music has been heard (`has_heard_audio`).
+    /// 2. When silence lasts at least `silence_threshold_secs` (either low `rms`/`peak`
+    ///    or a paused/stale audio stream), arms for the next song without switching mid-silence.
+    /// 3. The moment audio resumes on the next song, fires once (`true`) and disarms.
+    pub fn update(
+        &mut self,
+        raw_dt: f32,
+        features: &AudioFeatureFrame,
+        locked: bool,
+        silence_threshold_secs: f32,
+    ) -> bool {
+        if locked {
+            self.armed = false;
+            self.silence_seconds = 0.0;
+            return false;
+        }
+
+        let dt = if raw_dt.is_finite() {
+            raw_dt.clamp(0.0, 0.25)
+        } else {
+            1.0 / 60.0
+        };
+        let threshold = if silence_threshold_secs.is_finite() {
+            silence_threshold_secs.clamp(0.5, 10.0)
+        } else {
+            Self::DEFAULT_SILENCE_THRESHOLD_SECS
+        };
+
+        if features.sequence != self.last_sequence {
+            self.last_sequence = features.sequence;
+            self.stale_seconds = 0.0;
+        } else {
+            self.stale_seconds += dt;
+        }
+
+        let stream_is_stale = self.stale_seconds >= 0.35;
+        let is_audible = !stream_is_stale && (features.rms >= 0.04 || features.peak >= 0.06);
+        let is_silent = stream_is_stale || (features.rms < 0.03 && features.peak < 0.05);
+
+        if is_audible {
+            self.silence_seconds = 0.0;
+            self.has_heard_audio = true;
+            if self.armed {
+                self.armed = false;
+                return true;
+            }
+            return false;
+        }
+
+        if is_silent && self.has_heard_audio {
+            self.silence_seconds += dt;
+            if self.silence_seconds >= threshold {
+                self.armed = true;
+            }
+        }
+
+        false
     }
 }
 
