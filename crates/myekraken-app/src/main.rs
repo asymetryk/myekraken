@@ -960,13 +960,12 @@ impl MyeKrakenApp {
 
                                 ui.separator();
                                 ui.horizontal(|ui| {
-                                    ui.strong("Gamma");
+                                    ui.strong("Display Gamma");
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             let is_default_gamma =
-                                                (params.artistic_gamma - 1.0).abs() < 0.005
-                                                    && (params.gamma_lift - 1.0).abs() < 0.005;
+                                                (params.gamma - 1.0).abs() < 0.005;
                                             if ui
                                                 .add_enabled(
                                                     !is_default_gamma,
@@ -974,27 +973,18 @@ impl MyeKrakenApp {
                                                 )
                                                 .clicked()
                                             {
-                                                params.artistic_gamma = 1.0;
-                                                params.gamma_lift = 1.0;
+                                                params.gamma = 1.0;
                                             }
                                         },
                                     );
                                 });
                                 ranged_slider(
                                     ui,
-                                    "Artistic Gamma",
-                                    &mut params.artistic_gamma,
+                                    "Gamma",
+                                    &mut params.gamma,
                                     0.40..=2.20,
                                     |v| format!("{v:.2}"),
-                                    "Shapes flame intensity before palette lookup (< 1.0 fuller hotter trails, > 1.0 deeper dark contrast).",
-                                );
-                                ranged_slider(
-                                    ui,
-                                    "Gamma Lift",
-                                    &mut params.gamma_lift,
-                                    0.40..=2.20,
-                                    |v| format!("{v:.2}"),
-                                    "Adjusts final RGB output gamma after palette lookup (< 1.0 bright pastel glow, > 1.0 deeper CRT contrast).",
+                                    "Output RGB gamma curve (< 1.0 brighter luminous lift, 1.00 neutral, > 1.0 deeper contrast).",
                                 );
 
                                 if let Some(field) = lock_toggle {

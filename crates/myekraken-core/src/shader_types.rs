@@ -46,17 +46,16 @@ pub struct ShaderRenderUniforms {
     pub audio_influence: f32,
     pub speed: f32,
     pub sim_time: f32,
-    pub artistic_gamma: f32,
-    pub gamma_lift: f32,
+    pub gamma: f32,
     pub _pad0: f32,
     pub _pad1: f32,
+    pub _pad2: f32,
 }
 
 impl Default for ShaderRenderUniforms {
     fn default() -> Self {
         Self {
-            artistic_gamma: 1.0,
-            gamma_lift: 1.0,
+            gamma: 1.0,
             ..Self::zeroed()
         }
     }
@@ -122,10 +121,10 @@ impl ShaderRenderUniforms {
             } else {
                 0.0
             },
-            artistic_gamma: bounded_gamma(p.artistic_gamma),
-            gamma_lift: bounded_gamma(p.gamma_lift),
+            gamma: bounded_gamma(p.gamma),
             _pad0: 0.0,
             _pad1: 0.0,
+            _pad2: 0.0,
         }
     }
 }

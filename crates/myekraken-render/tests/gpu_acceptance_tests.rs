@@ -902,8 +902,7 @@ fn classic_overwrite_retro_grid_advection_and_controls_verified() {
     assert_eq!(WgpuVisualizerRenderer::simulation_dimensions(2560, 1600, true), (400, 250));
     assert_eq!(WgpuVisualizerRenderer::simulation_dimensions(2560, 1600, false), (2560, 1600));
 
-    // Artistic Gamma (pre-palette) vs Gamma Lift (post-palette): both preserve pure black,
-    // both brighten midtones when < 1.0, and they produce distinct color results.
+    // Output RGB Gamma: preserves pure black, brightens midtones when < 1.0, darkens when > 1.0.
     let mut ramp = vec![0.0_f32; 64 * 64];
     for y in 0..64 {
         for x in 0..64 {
@@ -912,35 +911,33 @@ fn classic_overwrite_retro_grid_advection_and_controls_verified() {
     }
     let ramp_tex = h.make_scalar_tex(64, 64, Some(&ramp));
     let out_base = h.make_rgba_tex();
-    let out_art = h.make_rgba_tex();
-    let out_lift = h.make_rgba_tex();
+    let out_bright = h.make_rgba_tex();
+    let out_dark = h.make_rgba_tex();
 
     let u_base = h.default_uniforms();
-    let mut u_art = u_base;
-    u_art.artistic_gamma = 0.55;
-    let mut u_lift = u_base;
-    u_lift.gamma_lift = 0.55;
+    let mut u_bright = u_base;
+    u_bright.gamma = 0.55;
+    let mut u_dark = u_base;
+    u_dark.gamma = 1.65;
 
     h.dispatch_present(&u_base, &ramp_tex, &out_base, Palette::BlueFire);
-    h.dispatch_present(&u_art, &ramp_tex, &out_art, Palette::BlueFire);
-    h.dispatch_present(&u_lift, &ramp_tex, &out_lift, Palette::BlueFire);
+    h.dispatch_present(&u_bright, &ramp_tex, &out_bright, Palette::BlueFire);
+    h.dispatch_present(&u_dark, &ramp_tex, &out_dark, Palette::BlueFire);
 
     let px_base = h.read_rgba(&out_base);
-    let px_art = h.read_rgba(&out_art);
-    let px_lift = h.read_rgba(&out_lift);
+    let px_bright = h.read_rgba(&out_bright);
+    let px_dark = h.read_rgba(&out_dark);
 
-    // Pure black stays pure black under both gamma modes.
-    for px in [px_base[0], px_art[0], px_lift[0]] {
+    // Pure black stays pure black across all gamma values.
+    for px in [px_base[0], px_bright[0], px_dark[0]] {
         assert_eq!(px[0], 0.0);
         assert_eq!(px[1], 0.0);
         assert_eq!(px[2], 0.0);
     }
-    // Mid-ramp brightness increases when gamma < 1.0 and artistic vs lift differ clearly.
     let luma = |p: [f32; 4]| p[0] + p[1] + p[2];
     let mid_idx = 32 * 64 + 24;
-    assert!(luma(px_art[mid_idx]) > luma(px_base[mid_idx]) + 0.15);
-    assert!(luma(px_lift[mid_idx]) > luma(px_base[mid_idx]) + 0.15);
-    assert!(mad_rgba(&px_art, &px_lift) > 0.02);
+    assert!(luma(px_bright[mid_idx]) > luma(px_base[mid_idx]) + 0.15);
+    assert!(luma(px_dark[mid_idx]) < luma(px_base[mid_idx]) - 0.10);
 
     // End-to-end WgpuVisualizerRenderer creation, sRGB display view, resize, and frame execution.
     let mut renderer = WgpuVisualizerRenderer::new(&h.device, &h.queue, 128, 80, false);

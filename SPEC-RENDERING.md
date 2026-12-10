@@ -62,12 +62,13 @@ All numbers sent from the CPU to the GPU live in three flat, fixed-size binary s
 - Constants: `SHADER_WAVEFORM_SAMPLES = 320`, `SHADER_LIGHTNING_POINTS = 16`, `SHADER_TRAIL_POINTS = 16`, `SHADER_PYRO_PARTICLES = 32`, `SHADER_WARP_RINGS = 8`.
 - `renderFlags` bitmask: `SHADER_FLAG_OVERWRITE_SEED = 1 << 0`, `SHADER_FLAG_RETRO_GRID = 1 << 1`.
 
-1. **`ShaderRenderUniforms` (128 bytes; note WGSL uniform buffers require `u32` pairs or `vec4` alignment — avoid `u64` in WGSL by splitting `frame` / `waveformSequence` into `frame_lo: u32, frame_hi: u32` or using `u32` frame counters!):**
-   - `frame: u64`, `waveformSequence: u64`
+1. **`ShaderRenderUniforms` (144 bytes, 16-byte aligned; note WGSL uniform buffers avoid `u64` by splitting `frame` / `waveformSequence` into `frame_lo: u32, frame_hi: u32`):**
+   - `frame_lo: u32`, `frame_hi: u32`, `waveform_seq_lo: u32`, `waveform_seq_hi: u32`
    - `viewportWidth: u32`, `viewportHeight: u32`, `waveID: u32`, `feedbackID: u32`, `translationID: u32`, `displayID: u32`, `tableID: u32`, `paletteID: u32`, `paletteModulation: u32`, `renderFlags: u32`
    - `intensity: f32`, `warp: f32`, `rotation: f32`, `diffusion: f32`, `decay: f32`, `symmetry: f32`
    - `rms: f32`, `peak: f32`, `bass: f32`, `mid: f32`, `treble: f32`, `flux: f32`, `transient: f32`
    - `centerX: f32`, `centerY: f32`, `audioInfluence: f32`, `speed: f32`, `simTime: f32`
+   - `gamma: f32` (default `1.00`, clamped `0.40..=2.20`, applied as post-palette RGB `pow(rgb, gamma)`), `_pad0: f32`, `_pad1: f32`, `_pad2: f32`
 2. **`ShaderWaveformBuffer` (2,560 bytes, 4-byte aligned):** `left: [f32; 320]`, `right: [f32; 320]`.
 3. **`ShaderWaveState` (16-byte aligned):**
    - `scanPhase: f32`, `scanVelocity: f32`, `lightningPhase: f32`, `reserved0: f32`
