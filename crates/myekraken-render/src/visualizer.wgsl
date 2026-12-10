@@ -947,11 +947,3 @@ fn present_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
     );
     textureStore(output_rgba_tex, p, vec4<f32>(lifted_rgb, base_rgba.a));
 }
-
-@compute @workgroup_size(8, 8, 1)
-fn clear_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let dims = textureDimensions(output_scalar_tex);
-    if (gid.x < dims.x && gid.y < dims.y) {
-        textureStore(output_scalar_tex, vec2<i32>(gid.xy), vec4<f32>(0.0));
-    }
-}

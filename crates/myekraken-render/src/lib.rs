@@ -21,13 +21,11 @@ pub struct WgpuVisualizerRenderer {
     feedback_pipeline: wgpu::ComputePipeline,
     wave_pipeline: wgpu::ComputePipeline,
     present_pipeline: wgpu::ComputePipeline,
-    clear_pipeline: wgpu::ComputePipeline,
 
     common_bgl: wgpu::BindGroupLayout,
     scalar_io_bgl: wgpu::BindGroupLayout,
     wave_extra_bgl: wgpu::BindGroupLayout,
     present_io_bgl: wgpu::BindGroupLayout,
-    clear_io_bgl: wgpu::BindGroupLayout,
 
     common_bg: wgpu::BindGroup,
     wave_extra_bg: wgpu::BindGroup,
@@ -187,20 +185,6 @@ impl WgpuVisualizerRenderer {
             ],
         });
 
-        let clear_io_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("clear_io_bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                },
-                count: None,
-            }],
-        });
-
         let scalar_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scalar_pipeline_layout"),
             bind_group_layouts: &[&common_bgl, &scalar_io_bgl],
@@ -216,21 +200,11 @@ impl WgpuVisualizerRenderer {
             bind_group_layouts: &[&common_bgl, &present_io_bgl],
             push_constant_ranges: &[],
         });
-        let empty_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("empty_bgl"),
-            entries: &[],
-        });
-        let clear_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("clear_pipeline_layout"),
-            bind_group_layouts: &[&empty_bgl, &clear_io_bgl],
-            push_constant_ranges: &[],
-        });
 
         let translate_pipeline = make_pipeline(device, &shader, &scalar_layout, "translate_kernel");
         let feedback_pipeline = make_pipeline(device, &shader, &scalar_layout, "feedback_kernel");
         let wave_pipeline = make_pipeline(device, &shader, &wave_layout, "wave_kernel");
         let present_pipeline = make_pipeline(device, &shader, &present_layout, "present_kernel");
-        let clear_pipeline = make_pipeline(device, &shader, &clear_layout, "clear_kernel");
 
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uniform_buf"),
@@ -313,12 +287,10 @@ impl WgpuVisualizerRenderer {
             feedback_pipeline,
             wave_pipeline,
             present_pipeline,
-            clear_pipeline,
             common_bgl,
             scalar_io_bgl,
             wave_extra_bgl,
             present_io_bgl,
-            clear_io_bgl,
             common_bg,
             wave_extra_bg,
             uniform_buf,
@@ -347,7 +319,7 @@ impl WgpuVisualizerRenderer {
                 ..Default::default()
             },
         };
-        renderer.clear_sim_textures(device, queue);
+        renderer.clear_sim_textures(queue);
         renderer
     }
 
@@ -393,7 +365,7 @@ impl WgpuVisualizerRenderer {
             self.sim_size = target_sim;
             self.current_retro_grid = retro_grid;
             self.retained_index = 0;
-            self.clear_sim_textures(device, queue);
+            self.clear_sim_textures(queue);
         }
         self.metrics.drawable_width = dw;
         self.metrics.drawable_height = dh;
@@ -583,37 +555,22 @@ impl WgpuVisualizerRenderer {
         })
     }
 
-    fn clear_sim_textures(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let empty_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: None,
-            entries: &[],
-        });
-        let empty_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &empty_bgl,
-            entries: &[],
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("clear_sim_textures"),
-        });
-        for i in 0..3 {
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &self.clear_io_bgl,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.sim_views[i]),
-                }],
-            });
-            dispatch_2d(
-                &mut encoder,
-                &self.clear_pipeline,
-                &[&empty_bg, &bg],
-                self.sim_size.0,
-                self.sim_size.1,
-            );
+    fn clear_sim_textures(&self, queue: &wgpu::Queue) {
+        let (w, h) = self.sim_size;
+        let zeros = vec![0u8; (w * h * 8) as usize];
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w * 8),
+            rows_per_image: Some(h),
+        };
+        let extent = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
+        for tex in &self.sim_textures {
+            queue.write_texture(tex.as_image_copy(), &zeros, layout, extent);
         }
-        queue.submit(Some(encoder.finish()));
     }
 
     fn auto_gain_normalize(&mut self, waveform: &StereoWaveformFrame, dt: f32) -> StereoWaveformFrame {
