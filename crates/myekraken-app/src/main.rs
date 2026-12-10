@@ -14,11 +14,18 @@ use std::sync::Arc;
 use std::time::Instant;
 
 fn main() -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("MyeKraken")
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([960.0, 640.0]);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!(
+        "../../../MyeKraken/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png"
+    )) {
+        viewport = viewport.with_icon(icon);
+    }
+
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("MyeKraken")
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([960.0, 640.0]),
+        viewport,
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
