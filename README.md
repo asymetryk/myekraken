@@ -6,62 +6,124 @@
 
 ## Executive Summary
 
-MyeKraken transforms live microphone input, system/application audio, or local audio files (`WAV`, `MP3`, `FLAC`, `AAC`, `OGG`, `M4A`, `AIFF`) into fluid, persistent real-time visuals at 60+ FPS. Rather than dozens of redundant variants, it pairs a curated set of orthogonal composable stages—**12 wave generators**, **10 feedback dynamics**, **7 procedural translation warps**, **9 centered display transforms**, **6 seed-time intensity tables**, and **12 pure-black-anchored color palettes** (including classic Cthugha-inspired **Blue Fire**, **Solar**, **Metallic Chrome**, and **Oil Slick** ramps)—with continuous real-time controls for **Animation Speed**, **Audio Influence**, **Attractor Center (X/Y)**, **Intensity**, **Warp**, **Rotation**, **Diffusion**, **Decay**, and **Symmetry**, plus **Classic Overwrite** seeding and a **Classic 320×200 Grid** retro pixel mode. Built-in perceptual Automatic Gain Control (AGC), a floating 32-band spectrum Diagnostics HUD, 11 curated built-in presets, and live single-key Cthugha controls make it responsive across everything from quiet room microphones to full-volume music playback.
+MyeKraken transforms live microphone input, system/application audio, or local audio files (`WAV`, `MP3`, `FLAC`, `AAC`, `OGG`, `M4A`, `AIFF`) into fluid, persistent real-time visuals at 60+ FPS. Rather than dozens of redundant variants, it pairs a curated set of orthogonal composable stages—**12 wave generators**, **10 feedback dynamics**, **7 procedural translation warps**, **9 centered display transforms**, **6 seed-time intensity tables**, and **12 pure-black-anchored color palettes** (including classic Cthugha-inspired **Blue Fire**, **Solar**, **Metallic Chrome**, and **Oil Slick** ramps)—with continuous real-time controls for **Animation Speed**, **Audio Influence**, **Attractor Center (X/Y)**, **Display Gamma**, **Intensity**, **Warp**, **Rotation**, **Diffusion**, **Decay**, and **Symmetry**, plus **Classic Overwrite** seeding and a **Classic 320×200 Grid** retro pixel mode. Built-in perceptual Automatic Gain Control (AGC), a floating 32-band spectrum Diagnostics HUD, 11 curated built-in presets, and live single-key Cthugha controls make it responsive across everything from quiet room microphones to full-volume music playback.
 
-For a full architectural and facility-by-facility breakdown, see [TECHNICAL.md](TECHNICAL.md) and the three portable specification documents (`SPEC-DSP.md`, `SPEC-RENDERING.md`, `SPEC-PORTING.md`).
-
----
-
-## Requirements
-
-- **Rust 1.85+** (Edition 2024) and Cargo
-- **macOS 15.0+** (Metal via `wgpu`): Xcode Command Line Tools (`xcode-select --install`) for compiling the Swift ScreenCaptureKit FFI static library and assembling `build/MyeKraken.app`
-- **Windows 10/11** (Direct3D 12 or Vulkan via `wgpu`): MSVC build tools
-- **Linux** (Vulkan via `wgpu`): standard C toolchain + ALSA/PipeWire dev headers (`libasound2-dev`)
+For a full architectural and facility-by-facility breakdown, see [TECHNICAL.md](TECHNICAL.md) and the three portable specification documents ([SPEC-DSP.md](SPEC-DSP.md), [SPEC-RENDERING.md](SPEC-RENDERING.md), [SPEC-PORTING.md](SPEC-PORTING.md)).
 
 ---
 
-## How to Build & Run
+## Build & Run by Platform
 
-### macOS (Signed `.app` Bundle — Recommended for System Audio & Dock Icon)
+All platforms require **Rust 1.85 or later** (Edition 2024) and **Git**. Verify your Rust toolchain at any time with `rustc --version` and `cargo --version`.
 
-Building the `.app` bundle packages the release binary with `Info.plist`, the compiled Blue Fire Kraken `AppIcon.icns`, and a stable designated-requirement ad-hoc signature so macOS Microphone and Screen & System Audio Recording permissions stick across rebuilds:
+---
 
-1. Build and sign `build/MyeKraken.app`:
-   - Run `make build` (or `./Scripts/bundle-macos-rust.sh`)
-2. Launch **MyeKraken**:
-   - Run `open build/MyeKraken.app` (or `make run`)
-3. Run the automated workspace test suite (core DSP/presets, audio file/coordinator, and headless `wgpu` GPU acceptance tests):
-   - Run `make test` (or `cargo test --workspace`)
-4. Clean build artifacts:
-   - Run `make clean`
+### macOS (15.0+ — Apple Silicon or Intel, Metal via `wgpu`)
 
-### Windows, Linux, or Quick Local Dev Run
+#### 1. Install Prerequisites
+- **Xcode Command Line Tools** (provides `swiftc` for the ScreenCaptureKit bridge, `actool` for `AppIcon.icns`, `codesign`, and `make`):
+  - Run `xcode-select --install`
+- **Rust 1.85+ & Cargo** (choose either option):
+  - **Recommended (`rustup`):** Run `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` and restart your terminal (or run `source "$HOME/.cargo/env"`).
+  - **Homebrew:** Run `brew install rust`.
 
-- Build and launch directly via Cargo: `cargo run --release -p myekraken-app`
-- Run all unit and headless GPU tests: `cargo test --workspace`
+#### 2. Clone the Repository
+- Run `git clone -b rust-wgpu https://github.com/djshaw01/myekraken.git`
+- Run `cd myekraken`
+
+#### 3. Build, Test & Run
+Building the signed `.app` bundle packages the release binary with `Config/Info.plist`, the compiled Blue Fire Kraken `AppIcon.icns`, and a stable designated-requirement ad-hoc signature so macOS Microphone and Screen & System Audio Recording permissions persist across rebuilds:
+
+- **Build & sign `build/MyeKraken.app`:** Run `make build` (or `./Scripts/bundle-macos-rust.sh`)
+- **Launch the app:** Run `open build/MyeKraken.app` (or `make run`)
+- **Run all automated unit, audio, and headless GPU tests (13 suites):** Run `make test` (or `cargo test --workspace`)
+- **Clean build artifacts:** Run `make clean`
+- **Quick dev run without `.app` bundle:** Run `cargo run --release -p myekraken-app` *(note: macOS Screen & System Audio Recording requires running the signed `build/MyeKraken.app` bundle)*
+
+---
+
+### Windows (10/11 — x86_64 or ARM64, Direct3D 12 / Vulkan via `wgpu`)
+
+#### 1. Install Prerequisites
+- **Git for Windows:**
+  - Install via `winget install Git.Git` or download from https://git-scm.com/download/win
+- **Visual Studio Build Tools (MSVC C++ linker & Windows SDK):**
+  - Install via `winget install Microsoft.VisualStudio.2022.BuildTools` (or download "Build Tools for Visual Studio" from https://visualstudio.microsoft.com/downloads/).
+  - In the Visual Studio Installer, select the **Desktop development with C++** workload (ensuring **MSVC build tools** and the **Windows 10/11 SDK** are checked).
+- **Rust 1.85+ & Cargo (`rustup`):**
+  - Install via `winget install Rustlang.Rustup` or download `rustup-init.exe` from https://rustup.rs and accept the default MSVC toolchain.
+  - Open a **new** PowerShell or Command Prompt window and confirm `rustc --version` reports `1.85.0` or newer.
+- **GPU Drivers:**
+  - Direct3D 12 is built into Windows 10/11; ensure your NVIDIA, AMD, or Intel graphics driver is up to date (Vulkan is also supported automatically by `wgpu`).
+
+#### 2. Clone the Repository
+In PowerShell or Command Prompt:
+- Run `git clone -b rust-wgpu https://github.com/djshaw01/myekraken.git`
+- Run `cd myekraken`
+
+#### 3. Build, Test & Run
+- **Run all automated unit, audio, and headless GPU tests:** Run `cargo test --workspace`
+- **Build optimized release executable (`target\release\myekraken.exe`):** Run `cargo build --release -p myekraken-app`
+- **Build & launch directly:** Run `cargo run --release -p myekraken-app` (or double-click `target\release\myekraken.exe`)
+- **Clean build artifacts:** Run `cargo clean`
+
+---
+
+### Linux (x86_64 or ARM64, Vulkan via `wgpu`)
+
+#### 1. Install Prerequisites
+Install a C compiler, `pkg-config`, ALSA development headers (required by `cpal` / `alsa-sys`), Vulkan GPU drivers, and `xdg-desktop-portal` (used by `rfd` / `ashpd` for the native **Add File…** picker):
+
+- **Ubuntu / Debian:**
+  - Run `sudo apt update`
+  - Run `sudo apt install -y git build-essential pkg-config libasound2-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers vulkan-tools xdg-desktop-portal`
+  - *(If using an NVIDIA GPU, install your distro's proprietary NVIDIA Vulkan driver instead of relying on Mesa.)*
+- **Fedora / RHEL-family:**
+  - Run `sudo dnf install -y git gcc gcc-c++ pkgconf-pkg-config alsa-lib-devel libxkbcommon-devel wayland-devel mesa-vulkan-drivers vulkan-tools xdg-desktop-portal`
+- **Arch Linux / Manjaro:**
+  - Run `sudo pacman -S --needed git base-devel pkgconf alsa-lib libxkbcommon wayland vulkan-icd-loader xdg-desktop-portal` *(plus your GPU's Vulkan driver package such as `vulkan-radeon`, `vulkan-intel`, or `nvidia-utils`)*
+- **Rust 1.85+ & Cargo (`rustup`):**
+  - Run `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+  - Load Cargo into your current shell with `source "$HOME/.cargo/env"` and confirm `rustc --version` is `1.85.0` or newer.
+
+#### 2. Clone the Repository
+- Run `git clone -b rust-wgpu https://github.com/djshaw01/myekraken.git`
+- Run `cd myekraken`
+
+#### 3. Build, Test & Run
+- **Run all automated unit, audio, and headless GPU tests:** Run `cargo test --workspace` *(or `make test`)*
+- **Build optimized release binary (`target/release/myekraken`):** Run `cargo build --release -p myekraken-app` *(or `make build`)*
+- **Build & launch directly:** Run `cargo run --release -p myekraken-app` *(or `make run`)*
+- **Clean build artifacts:** Run `cargo clean` *(or `make clean`)*
+
+#### Troubleshooting Linux Vulkan / Wayland
+- Confirm Vulkan is working with `vulkaninfo --summary`. If no hardware GPU is present (e.g. a VM), `mesa-vulkan-drivers` includes the Lavapipe software Vulkan driver.
+- If running under Wayland and you prefer XWayland, launch with `WINIT_UNIX_BACKEND=x11 cargo run --release -p myekraken-app`.
 
 ---
 
 ## Audio Sources & Permissions
 
-MyeKraken supports four audio sources from the **Audio Source** panel in the inspector:
+MyeKraken supports audio capture from the **Audio Source** panel in the inspector:
 
-- **Input Devices:** Microphones, line inputs, USB interfaces, and loopback/virtual devices via `cpal` (prompts for **Microphone** access on macOS on first use).
-- **System Audio & Applications (macOS):** Captures full system output or a single running app via ScreenCaptureKit through `swift/MacScreenCapBridge`. Click **Enable System Audio…** in the inspector and enable **MyeKraken** under **System Settings → Privacy & Security → Screen & System Audio Recording** (top list), then switch back to MyeKraken (sources auto-refresh on focus).
-- **Audio Files:** Click **Add File…** in the Audio Source section to open any local audio file and loop it with real-time speaker playback and audio tapping via `symphonia` + `cpal`.
+- **Input Devices (macOS, Windows, Linux):** Microphones, line inputs, USB interfaces, and loopback/virtual devices via `cpal`.
+  - **macOS:** Prompts for **Microphone** access on first use.
+  - **Windows:** Ensure microphone access is enabled under **Settings → Privacy & security → Microphone**. To visualize desktop playback on Windows, enable **Stereo Mix** in Windows Sound Control Panel or route output through a virtual loopback device (e.g., VB-Cable) and select it as an Input Device. *(Native WASAPI loopback capture is specified in [SPEC-PORTING.md](SPEC-PORTING.md) for a future milestone.)*
+  - **Linux:** Selects ALSA / PipeWire / PulseAudio input sources exposed through `cpal`. On PipeWire/PulseAudio desktops, you can route a desktop monitor source to MyeKraken using `pavucontrol` or `qpwgraph`.
+- **System Audio & Applications (macOS):** Captures full system output or a single running app via ScreenCaptureKit through `swift/MacScreenCapBridge`. Launch the signed `build/MyeKraken.app`, click **Enable System Audio…** in the inspector, and enable **MyeKraken** under **System Settings → Privacy & Security → Screen & System Audio Recording** (top list), then switch back to MyeKraken (sources auto-refresh on focus).
+- **Audio Files (macOS, Windows, Linux):** Click **Add File…** in the Audio Source section to open any local `WAV`, `MP3`, `FLAC`, `M4A`, `AAC`, `OGG`, or `AIFF` file and loop it with real-time speaker playback and audio tapping via `symphonia` + `cpal`.
 
 ---
 
 ## Controls & Keyboard Shortcuts
 
 ### Global Shortcuts
-| Shortcut | Action |
-|---|---|
-| `⌘I` / `Ctrl+I` (or `⌥⌘I`) | Toggle Inspector Controls |
-| `⌘D` / `Ctrl+D` (or `⌥⌘D`) | Toggle Floating Diagnostics HUD |
-| `⌘F` / `Ctrl+F` | Toggle Full Screen |
-| `⌘R` / `Ctrl+R` | Randomize Unlocked Fields |
+| Shortcut (macOS) | Shortcut (Windows / Linux) | Action |
+|---|---|---|
+| `⌥⌘I` | `Ctrl+Alt+I` | Toggle Inspector Controls |
+| `⌥⌘D` | `Ctrl+Alt+D` | Toggle Floating Diagnostics HUD |
+| `⌘F` (or `F11`) | `Ctrl+F` (or `F11`) | Toggle Full Screen |
+| `⌘R` | `Ctrl+R` | Randomize Unlocked Fields |
 
 ### Live Canvas Shortcuts (When not editing text)
 | Key | Action |
